@@ -16,6 +16,10 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
+# The macOS bundle starts isolated Python without global site-packages.
+if __name__ == "__main__" and sys.flags.no_site:
+    sys.path.append(str(Path(__file__).parent / "packages"))
+
 import numpy as np
 from pypinyin import Style, lazy_pinyin
 

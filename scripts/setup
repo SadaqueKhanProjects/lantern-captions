@@ -1,0 +1,8 @@
+#!/bin/bash
+# Model downloads only happen during setup, never while listening.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+"${PYTHON:-python3}" -m venv .venv
+.venv/bin/python -m pip install --disable-pip-version-check --cache-dir .build/pip-cache -r engine/requirements.txt
+.venv/bin/python -m pip --cache-dir .build/pip-cache check
+.venv/bin/python scripts/models.py models

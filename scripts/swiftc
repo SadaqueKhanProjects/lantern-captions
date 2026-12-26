@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+# Use a full Xcode SDK even when xcode-select points to older Command Line Tools.
+if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+if [[ -x "${DEVELOPER_DIR:-}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]]; then
+    compiler="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    sdk="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+else
+    compiler=$(xcrun --find swiftc)
+    sdk=$(xcrun --sdk macosx --show-sdk-path)
+fi
+mkdir -p .build
+exec "$compiler" -target arm64-apple-macosx14.0 -sdk "$sdk" -module-cache-path .build/modules -parse-as-library "$@"

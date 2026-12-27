@@ -8,10 +8,11 @@ from unittest.mock import ANY, Mock, call, patch
 
 import numpy as np
 
+from engine.audio_frames import BATCH, FRAME, RATE, Phrase, Segmenter, lift_quiet_speech, pcm_blocks, phrases
+from engine.rendering import join_tokens, model_input, to_pinyin, translate
 from engine.worker import (
-    BATCH, FRAME, RATE, KoreanSpeech, MandarinSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, input_language, join_tokens, lift_quiet_speech, live_phrases, model_input, pcm_blocks, phrases,
-    run, to_pinyin, translate,
+    KoreanSpeech, MandarinSpeech, Models, Reading, SpeechDecoder, close_alternatives,
+    feed, input_language, live_phrases, run,
 )
 
 
@@ -440,7 +441,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(translate("Where are you, where are you?", Mock(), translator),
                          ("你在哪里，你在哪里？", None))
 
-    @patch("engine.worker.interpret")
+    @patch("engine.rendering.interpret")
     def test_translation_context_uses_only_the_previous_clear_phrase(self, interpret):
         model = fake_models()
         model.language = "en"
@@ -663,7 +664,8 @@ class StreamTests(unittest.TestCase):
             with os.fdopen(write_fd, "wb") as writer:
                 writer.write(bytes(6 * FRAME * 2))
             # Two PCM reads followed by a four-second delay before inference.
-            with patch("engine.worker.monotonic", side_effect=[1.0, 1.1, 5.1, 5.1]), \
+            with patch("engine.audio_frames.monotonic", side_effect=[1.0, 1.1]), \
+                    patch("engine.worker.monotonic", side_effect=[5.1, 5.1]), \
                     patch("engine.worker.emit") as emit:
                 run(models, read_fd)
             self.assertTrue(models.caption.call_args.kwargs["finishing"]())

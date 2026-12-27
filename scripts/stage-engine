@@ -1,0 +1,5 @@
+#!/bin/bash
+# Both Mac builds use the same explicit list. Tests and local files stay out of the app.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cp engine/{worker,audio_frames,rendering,conversation}.py "${1:?Expected app Resources directory}/"

@@ -1,6 +1,9 @@
-"""Local caption worker. stdin is signed 16-bit LE 16 kHz mono, stdout is JSONL."""
+"""Local caption worker. stdin is signed 16-bit LE 16 kHz mono, stdout is JSONL.
+
+The reader thread segments incoming audio while run() owns inference and
+conversation state. Models.caption routes a single phrase and builds its event.
+"""
 import argparse
-from collections import deque
 from dataclasses import dataclass, field
 import json
 import math
@@ -8,7 +11,6 @@ import os
 from pathlib import Path
 import queue
 import re
-import select
 import sys
 import threading
 from time import monotonic
@@ -16,7 +18,7 @@ from time import monotonic
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
-# The two speech models and translators take turns. Let idle OpenMP
+# The speech models and translators take turns. Let idle OpenMP
 # workers yield their cores to the next model and to the video player.
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 os.environ.setdefault("KMP_BLOCKTIME", "0")
@@ -33,18 +35,17 @@ if __name__ == "__main__" and sys.flags.no_site:
     sys.path.append(str(Path(__file__).parent / "packages"))
 
 import numpy as np
-from pypinyin import Style, lazy_pinyin
 
+# Repository tests import engine.worker. The isolated bundle starts worker.py
+# directly and must resolve sibling modules from its own Resources directory.
 if __package__:
-    from .conversation import interpret
+    from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
+    from .rendering import join_tokens, to_pinyin, translate
 else:
-    # Isolated app Python (-I) excludes the script directory.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from conversation import interpret
+    from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
+    from rendering import join_tokens, to_pinyin, translate
 
-RATE = 16000
-FRAME = 512  # Silero evaluates 32 ms per frame
-BATCH = 4 * FRAME
 REFINE_LAG = 1.4
 MAX_LAG = 2.5
 CONTEXT_GAP = 2.0
@@ -52,224 +53,6 @@ CONTEXT_GAP = 2.0
 
 def emit(event, **fields):
     print(json.dumps(dict(type=event, **fields), ensure_ascii=False), file=events, flush=True)
-
-
-def to_pinyin(chinese):
-    syllables = lazy_pinyin(chinese, style=Style.TONE)
-    # Modal 得 in "I have to go" differs from 得到 (obtain) and 说得好.
-    for match in re.finditer(r"(?:我|你|您|他|她|咱)们?得(?=走|去|赶|先|等|回|跟|做|问|说|想|找|看|睡|吃)", chinese):
-        index = len(lazy_pinyin(chinese[:match.end()])) - 1
-        if 0 <= index < len(syllables) and syllables[index] == "dé":
-            syllables[index] = "děi"
-    for match in re.finditer(r"[贵跑做讲说唱学写听吃忙累下]得(?=太|很|好|快|慢|真|要命|不错|清楚)", chinese):
-        index = len(lazy_pinyin(chinese[:match.end()])) - 1
-        if 0 <= index < len(syllables) and syllables[index] == "dé":
-            syllables[index] = "de"
-    # In these words 儿 modifies the preceding syllable. Keep separate
-    # readings such as 女儿 (daughter) and 儿童 (children) intact.
-    for match in reversed(list(re.finditer("哪儿|这儿|那儿|一会儿|事儿|点儿", chinese))):
-        # pypinyin groups adjacent ASCII characters, so count output tokens.
-        index = len(lazy_pinyin(chinese[:match.end()])) - 1
-        if 0 < index < len(syllables) and syllables[index] in ("ér", "er"):
-            syllables[index - 1] += "r"
-            syllables.pop(index)
-    text = " ".join(" ".join(syllables).split())
-    text = re.sub(r" +([,.?!:;，。！？：；、”》）])", r"\1", text)
-    text = re.sub(r"([“《（]) +", r"\1", text)
-    return text[:1].upper() + text[1:]
-
-
-def join_tokens(tokens):
-    # Argos uses SentencePiece boundary markers, including on vocabulary
-    # entries that don't round-trip through the source tokenizer.
-    text = "".join(tokens).replace("▁", " ").strip()
-    text = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", text)
-    text = re.sub(r" +([,.?!:;，。！？：；、])", r"\1", text)
-    if re.search("[一-鿿]", text):
-        text = re.sub(r"\.(?![0-9])", "。", text)
-        text = re.sub(r",(?![0-9])", "，", text)
-        text = text.translate(str.maketrans("?!", "？！"))
-        text = re.sub(r"([？！])。+", r"\1", text)
-    return text
-
-
-@dataclass
-class Phrase:
-    samples: np.ndarray
-    started: float
-    ended: float
-
-
-class Segmenter:
-    """Keep a short lead-in and close each phrase at a pause or a quiet cut."""
-
-    def __init__(self):
-        self.frames = deque()
-
-    def push(self, frame, probability, ended):
-        self.frames.append((frame, probability >= 0.45, ended))
-        n = len(self.frames)
-        voiced = [i for i, (_, speech, _) in enumerate(self.frames) if speech]
-        if not voiced:
-            if n > 6:
-                self.frames.popleft()
-            return None
-
-        # Preserve context across short hesitations. After ~1.4s, take even
-        # a short breath as a cue to deliver the caption.
-        trailing = n - 1 - voiced[-1]
-        if trailing >= (10 if n < 44 else 7):
-            return self.cut(n - 3)
-
-        if n >= 136:
-            # Continuous speech: favor a soft word boundary within the last
-            # 1.35 seconds. Carry every sample after the cut into the next phrase.
-            energy = [np.dot(x, x) for x, _, _ in self.frames]
-            split = min(range(94, n), key=lambda i: energy[i - 1] + energy[i])
-            return self.cut(split)
-        return None
-
-    def cut(self, count):
-        block = [self.frames.popleft() for _ in range(count)]
-        voiced = [t for _, speech, t in block if speech]
-        if len(voiced) < 5:
-            return None
-        return Phrase(np.concatenate([x for x, _, _ in block]), voiced[0] - FRAME / RATE, voiced[-1])
-
-    def finish(self):
-        return self.cut(len(self.frames))
-
-
-def pcm_blocks(fd, eof):
-    """Yield complete blocks or a boundary on an idle pipe, including on EOF."""
-    pending = bytearray()
-    last_read = None
-    while True:
-        if last_read is not None and not select.select([fd], [], [], 0.32)[0]:
-            yield bytes(pending), last_read, True
-            pending.clear()
-            last_read = None
-        data = os.read(fd, 2 * BATCH - len(pending))
-        if not data:
-            # Stop closes the pipe. Signal before yielding the final block so
-            # its caption cannot race the live playback age check.
-            eof.set()
-            if last_read is not None:
-                yield bytes(pending), last_read, True
-            return
-        last_read = monotonic()
-        pending.extend(data)
-        if len(pending) == 2 * BATCH:
-            yield bytes(pending), last_read, False
-            pending.clear()
-
-
-def lift_quiet_speech(audio):
-    """Add bounded headroom to quiet dialogue without amplifying digital silence."""
-    peak = float(np.max(np.abs(audio)))
-    if 0.002 <= peak < 0.35:
-        return audio * min(12.0, 0.35 / peak)
-    return audio
-
-
-def phrases(blocks, vad):
-    segmenter = Segmenter()
-    history = np.empty(0, dtype=np.float32)
-    for data, ended, boundary in blocks:
-        if data:
-            samples = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
-            frames = (len(samples) + FRAME - 1) // FRAME
-            padded = np.pad(samples, (0, frames * FRAME - len(samples)))
-            context = np.concatenate((history, padded))
-            history = context[-32 * FRAME:].copy()
-            # The pinned Silero wrapper mutates the last 64 samples of its input.
-            probabilities = vad(lift_quiet_speech(context)).reshape(-1)[-frames:]
-            for i, probability in enumerate(probabilities):
-                frame = padded[i * FRAME:(i + 1) * FRAME]
-                timestamp = ended - max(0, len(samples) - (i + 1) * FRAME) / RATE
-                if phrase := segmenter.push(frame, probability, timestamp):
-                    yield phrase
-        if boundary:
-            if phrase := segmenter.finish():
-                yield phrase
-            history = np.empty(0, dtype=np.float32)
-
-
-def spoken_rendering(sentence, result):
-    """Prefer intact, conversational model alternatives when their scores are close."""
-    repeated_source = re.search(r"\b(\w+(?: \w+){1,5})\b[\s,.!?]+\1\b", sentence, re.I)
-
-    def rank(pair):
-        text, score = pair
-        # Avoid broken output and formal written variants in conversational subtitles.
-        damaged = not text or "<unk>" in text or not re.search("[一-鿿]", text)
-        formal = re.search("阁下|贵方|本人认为|吾乃|汝|亦非|故而|兹|在此声明|请勿", text)
-        loop = not repeated_source and re.search(r"([一-鿿]{4,})[，。？！、\s]+\1", text)
-        return (not damaged, not loop, score - (0.15 if formal else 0))
-
-    choices = [(join_tokens(tokens), score) for tokens, score in zip(result.hypotheses, result.scores)]
-    text = max(choices, key=rank)[0].replace("<unk>", "…")
-    if text and text[-1] not in "。！？.!?…」”":
-        text += {"?": "？", "!": "！"}.get(sentence[-1], "。")
-    return text
-
-
-# These idioms often occur inside a longer sentence. Keep its subject, tense,
-# modifiers and object for the model. Never change the verbatim English caption.
-_IDIOMS = [
-    (re.compile(r"\b(am|is|are|was|were|be|been|felt|'s|'m|'re) (?:over the moon|on cloud nine)"
-                r"(?= (?:when|about|that|because|after)\b)", re.I), r"\1 extremely happy"),
-    (re.compile(r"\b(spill|spills|spilled|spilt|spilling) the beans(?= about\b)", re.I),
-     lambda m: {"spill": "reveal", "spills": "reveals", "spilling": "revealing"}.get(
-         m[1].lower(), "revealed") + " the secret"),
-    (re.compile(r"\b(?:cost|costs) an arm and a leg\b", re.I),
-     lambda m: m[0].split()[0] + " a fortune"),
-    (re.compile(r"\b(?:give|lend) (me|us|them|him|her) a hand with\b", re.I), r"help \1 with"),
-    (re.compile(r"\b(to|should|let's|gonna|better) hit the (?:sack|hay)(?=[.!?,]|$)", re.I), r"\1 go to bed"),
-]
-
-
-def model_input(sentence):
-    text = sentence.replace("’", "'")
-    for pattern, meaning in _IDIOMS:
-        text = pattern.sub(meaning, text)
-    return text
-
-
-def translate(english, tokenizer, translator, previous="", *, refine=True):
-    # Keep titles like "Mr. Li" together. Translate each sentence once, batching
-    # only sentences that still need the model, in the original speech order.
-    sentences = re.split(r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])""", english)
-    readings = []
-    remaining = []
-    for sentence in sentences:
-        reading = interpret(sentence, previous)
-        if reading is None and ", " in sentence:
-            # Whisper sometimes joins two complete short lines with a comma.
-            # Avoid splitting an ordinary sentence or losing part of an idiom.
-            first, second = sentence.split(", ", 1)
-            left = interpret(first, previous)
-            right = interpret(second, first) if left else None
-            if left and right:
-                reading = left[0] + right[0], left[1] + " " + right[1]
-        readings.append(reading)
-        if reading is None:
-            remaining.append(tokenizer.encode(model_input(sentence), out_type=str))
-        previous = sentence
-
-    if not remaining:
-        return "".join(zh for zh, _ in readings), " ".join(gloss for _, gloss in readings)
-
-    width = 3 if refine else 2
-    results = iter(translator.translate_batch(
-        remaining, beam_size=width, num_hypotheses=width, return_scores=True,
-        max_decoding_length=96, no_repeat_ngram_size=5,
-    ))
-    parts = [reading[0] if reading else spoken_rendering(sentence, next(results))
-             for sentence, reading in zip(sentences, readings)]
-    # A partial explanation can teach the wrong meaning for a whole caption.
-    # Swift derives a word-order gloss from the full Mandarin line in this case.
-    return "".join(parts), None
 
 
 @dataclass(frozen=True)
@@ -339,18 +122,6 @@ def close_alternatives(readings, previous):
         yield other
 
 
-def speech_features(whisper, audio, frames):
-    """Match Whisper's log-Mel silence without running an FFT over empty frames."""
-    # Add real context at both edges before the FFT. A zero in log-Mel
-    # space is much louder than silence and can sound like a new onset.
-    padded = np.pad(lift_quiet_speech(audio), (RATE // 5, RATE // 10))
-    features = whisper.feature_extractor(padded)
-    # Whisper clips at 8 log units below the peak, then scales by 1/4.
-    floor = max(-1.5, float(features.max()) - 2.0)
-    return np.pad(features, ((0, 0), (0, max(0, frames - features.shape[-1]))),
-                  constant_values=floor)
-
-
 class SpeechDecoder:
     """Decode a short window, sharing encoded features across hypotheses."""
 
@@ -388,7 +159,8 @@ class SpeechDecoder:
     def encode_english(self, audio):
         # Shorter padding encouraged repeated English sentences in MP4
         # tests. Keep the same input even when reducing the beam under load.
-        return self.whisper.encode(speech_features(self.whisper, audio, 1200))
+        features = speech_features(self.whisper, audio)
+        return self.whisper.encode(pad_features(features, 1200))
 
     def recognize(self, audio, continuous, can_refine, *, trace=None):
         previous = self.previous if continuous else None
@@ -579,7 +351,8 @@ class Models:
 
     def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
         whisper = self.multilingual
-        encoded = whisper.encode(speech_features(whisper, audio, 800))
+        features = speech_features(whisper, audio)
+        encoded = whisper.encode(pad_features(features, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
         seconds = len(audio) / RATE
         language = input_language(scores, previous, seconds)
@@ -589,7 +362,7 @@ class Models:
         if (language in ("ko", "zh") and seconds >= 1.25
                 and scores.get("<|ko|>", 0) >= 0.1 and scores.get("<|zh|>", 0) >= 0.1
                 and can_refine()):
-            full = whisper.encode(speech_features(whisper, audio, 3000))
+            full = whisper.encode(pad_features(features, 3000))
             checked = dict(whisper.model.detect_language(full)[0])
             other = "zh" if language == "ko" else "ko"
             if checked.get(f"<|{other}|>", 0) > 0.5:
@@ -605,6 +378,9 @@ class Models:
         self.speech.encode_english(silence)
 
     def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
+        """Commit context only after a complete caption. Recheck the live budget
+        before each expensive step because more speech can arrive during inference.
+        """
         prior = self.language if continuous else None
         trace = RecognitionTrace()
         language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
@@ -693,9 +469,14 @@ def live_phrases(pending, eof):
         first, phrase = item
         last = first
         now = monotonic()
-        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5 and not pending.empty():
-            # This is the queue's only consumer. Never wait to fill a batch.
-            buffered = pending.get_nowait()
+        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5:
+            # The reader may evict a phrase between a size check and a read.
+            # No neighbour yet means decode now. None means the reader finished.
+            try:
+                buffered = pending.get_nowait()
+            except queue.Empty:
+                yield first, last, phrase, now
+                continue
             if buffered is None:
                 yield first, last, phrase, now
                 return
@@ -731,7 +512,8 @@ def run(models, fd):
             continue
 
         def can_refine():
-            # Reserve time for translation. Stop and backlog use the fastest path.
+            # Stop disables optional retries. The separate finishing flag
+            # preserves the dedicated English and Mandarin decoders on drain.
             return (index == last and not eof.is_set() and pending.empty()
                     and monotonic() - phrase.ended < REFINE_LAG)
 

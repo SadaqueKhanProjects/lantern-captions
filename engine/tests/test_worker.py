@@ -8,10 +8,11 @@ from unittest.mock import ANY, Mock, call, patch
 
 import numpy as np
 
+from engine.audio_frames import BATCH, FRAME, RATE, Phrase, Segmenter, lift_quiet_speech, pcm_blocks, phrases
+from engine.rendering import join_tokens, model_input, to_pinyin, translate
 from engine.worker import (
-    BATCH, FRAME, RATE, KoreanSpeech, MandarinSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, input_language, join_tokens, lift_quiet_speech, live_phrases, model_input, pcm_blocks, phrases,
-    run, to_pinyin, translate,
+    KoreanSpeech, MandarinSpeech, Models, Reading, SpeechDecoder, close_alternatives,
+    feed, input_language, live_phrases, run,
 )
 
 
@@ -251,7 +252,8 @@ class MandarinTests(unittest.TestCase):
         for available, second_score, expected in [(True, 0.71, "ko"), (True, 0.4, "zh"), (False, 0.71, "zh")]:
             with self.subTest(available=available, second_score=second_score):
                 whisper = self.model.multilingual = Mock()
-                whisper.feature_extractor.return_value = np.zeros((80, 330), dtype=np.float32)
+                features = np.ones((80, 330), dtype=np.float32)
+                whisper.feature_extractor.return_value = features
                 whisper.encode.side_effect = ["short", "full"]
                 whisper.model.detect_language.side_effect = [
                     [[("<|zh|>", 0.80), ("<|ko|>", 0.14)]],
@@ -262,6 +264,11 @@ class MandarinTests(unittest.TestCase):
                 self.assertEqual(language, expected)
                 self.assertEqual(encoded, "full" if expected == "ko" else "short")
                 self.assertEqual(trace.scores["<|ko|>"], second_score if expected == "ko" else 0.14)
+                whisper.feature_extractor.assert_called_once()
+                for encoded_window in whisper.encode.call_args_list:
+                    window = encoded_window.args[0]
+                    np.testing.assert_array_equal(window[:, :330], features)
+                    np.testing.assert_array_equal(window[:, 330:], -1.0)
                 self.assertEqual([c.args[0].shape[1] for c in whisper.encode.call_args_list],
                                  [800, 3000] if available else [800])
 
@@ -440,7 +447,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(translate("Where are you, where are you?", Mock(), translator),
                          ("你在哪里，你在哪里？", None))
 
-    @patch("engine.worker.interpret")
+    @patch("engine.rendering.interpret")
     def test_translation_context_uses_only_the_previous_clear_phrase(self, interpret):
         model = fake_models()
         model.language = "en"
@@ -618,6 +625,23 @@ class StreamTests(unittest.TestCase):
             self.assertIsNone(detector.push(np.ones(FRAME), float(i < 54), i))
         self.assertEqual(detector.push(np.zeros(FRAME), 0.0, 60).ended, 53)
 
+    def test_equal_energy_cut_keeps_the_trailing_pause_for_the_next_phrase(self):
+        detector = Segmenter()
+        frame = np.ones(FRAME)
+        for i in range(136):
+            first = detector.push(frame, float(i < 130), i)
+        self.assertEqual(first.ended, 93)
+        # The 42 retained frames end with six quiet ones. At 44 frames the
+        # shorter pause threshold applies, counting silence from before the cut.
+        self.assertIsNone(detector.push(frame, 0.0, 136))
+        second = detector.push(frame, 0.0, 137)
+        self.assertEqual(second.ended, 129)
+        self.assertEqual(len(detector.frames), 3)
+        self.assertIsNone(detector.finish())
+        for i in range(5):
+            self.assertIsNone(detector.push(frame, 1, i))
+        self.assertEqual(detector.finish().samples.size, 5 * FRAME)
+
     def test_pcm_scaling_and_flush_on_gap_or_eof(self):
         raw = np.full(BATCH, -16384, dtype="<i2").tobytes()
         blocks = [(raw, 1.0, False), (raw[:1700], 1.1, True)] * 2
@@ -663,7 +687,8 @@ class StreamTests(unittest.TestCase):
             with os.fdopen(write_fd, "wb") as writer:
                 writer.write(bytes(6 * FRAME * 2))
             # Two PCM reads followed by a four-second delay before inference.
-            with patch("engine.worker.monotonic", side_effect=[1.0, 1.1, 5.1, 5.1]), \
+            with patch("engine.audio_frames.monotonic", side_effect=[1.0, 1.1]), \
+                    patch("engine.worker.monotonic", side_effect=[5.1, 5.1]), \
                     patch("engine.worker.emit") as emit:
                 run(models, read_fd)
             self.assertTrue(models.caption.call_args.kwargs["finishing"]())
@@ -698,6 +723,7 @@ class StreamTests(unittest.TestCase):
         models.caption.side_effect = [{"english": "Line"}] * 4 + [None, {"english": "End"}]
         pending = Mock()
         pending.empty.return_value = True
+        pending.get_nowait.side_effect = queue.Empty
         # Same clock as live playback, with item 2 lost and item 5 too late.
         items = [(i, Phrase(np.ones(RATE), end - 1, end))
                  for i, end in [(0, 1), (1, 2), (3, 3), (4, 10), (5, 11), (6, 14), (7, 15)]]
@@ -709,6 +735,17 @@ class StreamTests(unittest.TestCase):
         self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
+
+    def test_missing_neighbour_does_not_stop_a_live_stream(self):
+        pending = Mock()
+        first = Phrase(np.ones(RATE), 0, 1)
+        later = Phrase(np.ones(RATE), 3, 4)
+        pending.get.side_effect = [(0, first), (2, later), None]
+        pending.get_nowait.side_effect = queue.Empty
+        with patch("engine.worker.monotonic", side_effect=[3.0, 4.1]):
+            batches = list(live_phrases(pending, threading.Event()))
+        self.assertEqual(batches, [(0, 0, first, 3.0), (2, 2, later, 4.1)])
+        pending.get_nowait.assert_called_once()
 
     def test_combine_two_waiting_neighbours_in_order_when_behind(self):
         pending = queue.Queue()

@@ -2,7 +2,6 @@
 import argparse
 from collections import deque
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 import json
 import os
 from pathlib import Path
@@ -328,35 +327,6 @@ def speech_features(whisper, audio, frames):
                   constant_values=floor)
 
 
-def prefer_single_sentence(readings, seconds):
-    """Resolve a near-tie when one beam loops a whole sentence implausibly fast."""
-    best = readings[0]
-    parts = re.split(r"(?<=[.!?])\s+", best.text)
-    if len(readings) == 1 or len(parts) != 2:
-        return best
-    first, second = (Reading(part, best.score).words() for part in parts)
-    if len(first) < 5 or len(first) != len(second) or len(first) * 2 <= 3.5 * seconds:
-        return best
-    # A repeated beam can vary inflections. Never collapse a change to a
-    # number, negation, contraction or name on the strength of similarity.
-    for a, b in zip(first, second):
-        if a.casefold() == b.casefold():
-            continue
-        if a[:2] != b[:2] or any(not w.isalpha() or not w.islower() or w in PROTECTED for w in (a, b)):
-            return best
-    left, right = (" ".join(words).casefold() for words in (first, second))
-    if SequenceMatcher(None, left, right).ratio() < 0.9:
-        return best
-    # For a non-identical repeat require the shorter reading to score at
-    # least as well after normalising for length.
-    margin = 0.1 if left == right else 0.0
-    for other in readings[1:]:
-        if other.clear_speech and other.score >= best.score - margin:
-            if " ".join(other.words()).casefold() == left:
-                return other
-    return best
-
-
 class SpeechDecoder:
     """Decode a short window, sharing encoded features across hypotheses."""
 
@@ -391,20 +361,21 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def encode_english(self, audio, compact):
-        frames = 600 if compact else 800
-        return self.whisper.encode(speech_features(self.whisper, audio, frames))
+    def encode_english(self, audio):
+        # Shorter padding encouraged repeated English sentences in MP4
+        # tests. Keep the same input even when reducing the beam under load.
+        return self.whisper.encode(speech_features(self.whisper, audio, 1200))
 
-    def recognize(self, audio, continuous, can_refine, *, compact=False):
+    def recognize(self, audio, continuous, can_refine):
         previous = self.previous if continuous else None
         self.previous = None
-        encoded = self.encode_english(audio, compact)
+        encoded = self.encode_english(audio)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if not readings:
             return None
-        best = prefer_single_sentence(readings, len(audio) / RATE)
-        if best is readings[0] and previous and len(audio) >= RATE * 0.6:
+        best = readings[0]
+        if previous and len(audio) >= RATE * 0.6:
             alternatives = list(close_alternatives(readings, previous))
             if alternatives and can_refine():
                 # Prompted scores use a different prior. Check agreement only.
@@ -509,11 +480,10 @@ class Models:
         # Initialize both encoders before the app starts sending live audio.
         silence = np.zeros(RATE // 4, dtype=np.float32)
         self.korean.detect(silence, None)
-        self.speech.encode_english(silence, compact=True)
+        self.speech.encode_english(silence)
 
     def caption(self, audio, *, continuous, can_refine):
         prior = self.language if continuous else None
-        start = monotonic()
         language, encoded = self.korean.detect(audio, prior)
         self.language = None
         # A translated line must never bias the next English transcription.
@@ -522,10 +492,7 @@ class Models:
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine)
         else:
-            # A detection pass taking a quarter of the refinement
-            # budget leaves little time for the longer English pass.
-            compact = monotonic() - start >= REFINE_LAG / 4 or not can_refine()
-            english = self.speech.recognize(audio, prior == "en", can_refine, compact=compact)
+            english = self.speech.recognize(audio, prior == "en", can_refine)
         if not english:
             return None
 

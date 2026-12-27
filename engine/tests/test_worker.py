@@ -10,7 +10,7 @@ import numpy as np
 from engine.worker import (
     BATCH, FRAME, RATE, KoreanSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
     feed, input_language, join_tokens, lift_quiet_speech, live_phrases, model_input, pcm_blocks, phrases,
-    prefer_single_sentence, run, to_pinyin, translate,
+    run, to_pinyin, translate,
 )
 
 
@@ -34,13 +34,16 @@ class BilingualTests(unittest.TestCase):
         model.speech.recognize.assert_not_called()
         model.korean.to_english.assert_not_called()
 
-    def test_slow_detection_and_backlog_reduce_english_padding_per_phrase(self):
-        model = fake_models()
-        model.speech.recognize.return_value = "Thank you."
-        for elapsed, available, compact in [(0.5, True, True), (0.1, False, True), (0.1, True, False)]:
-            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
-                model.caption(None, continuous=False, can_refine=lambda: available)
-            self.assertEqual(model.speech.recognize.call_args.kwargs["compact"], compact)
+    def test_backlog_limits_beam_search_without_shortening_english_input(self):
+        for available, width in [(True, 3), (False, 1)]:
+            whisper = Mock()
+            whisper.feature_extractor.return_value = np.zeros((80, 210), dtype=np.float32)
+            decoder = SpeechDecoder.__new__(SpeechDecoder)
+            decoder.whisper = whisper
+            decoder.decode = Mock(return_value=[])
+            decoder.recognize(np.ones(2 * RATE), False, lambda: available)
+            decoder.decode.assert_called_once_with(whisper.encode.return_value, width)
+            self.assertEqual(whisper.encode.call_args.args[0].shape, (80, 1200))
 
     def test_switches_on_clear_speech_and_uses_context_for_short_replies(self):
         def detect(en, ko, prior, seconds=1):
@@ -125,7 +128,7 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(ko["chinese"], "这太简单了！")
         self.assertIsNone(model.speech.previous)
         en = model.caption(None, continuous=True, can_refine=budget)
-        model.speech.recognize.assert_called_once_with(None, False, budget, compact=False)
+        model.speech.recognize.assert_called_once_with(None, False, budget)
         self.assertEqual(en["sourceLanguage"], "en")
         self.assertIsNone(model.caption(None, continuous=False, can_refine=budget))
         self.assertIsNone(model.language)
@@ -252,33 +255,18 @@ class RecognitionTests(unittest.TestCase):
         self.decoder.previous = self.previous
         self.decoder.decode = Mock(return_value=[self.first, self.alternative])
 
-    def test_compact_padding_preserves_the_longest_merged_phrase(self):
+    def test_padding_preserves_the_longest_merged_phrase(self):
         features = np.ones((80, 481), dtype=np.float32)
         self.whisper.feature_extractor.return_value = features
         audio = np.ones(round(RATE * 4.5), dtype=np.float32)
-        for compact, frames in [(True, 600), (False, 800)]:
-            self.decoder.encode_english(audio, compact)
-            waveform = self.whisper.feature_extractor.call_args.args[0]
-            np.testing.assert_array_equal(waveform[RATE // 5:-RATE // 10], audio)
-            padded = self.whisper.encode.call_args.args[0]
-            self.assertEqual(padded.shape, (80, frames))
-            self.assertEqual(padded.dtype, np.float32)
-            np.testing.assert_array_equal(padded[:, :481], features)
-            np.testing.assert_array_equal(padded[:, 481:], -1.0)
-
-    def test_only_break_a_fast_sentence_loop_with_a_close_matching_beam(self):
-        once = Reading("Meet me at the station.", -0.2)
-        twice = Reading("Meet me at the station. Meet me, at the station!", -0.15)
-        self.decoder.decode.return_value = [twice, once]
-        self.assertEqual(self.decoder.recognize(self.audio, False, lambda: True), once.text)
-        self.assertEqual(self.decoder.previous, once)
-        for readings, seconds in [
-            ([twice, once], 4), ([twice], 1), ([twice, Reading(once.text, -0.5)], 1),
-            ([twice, Reading(once.text, -0.2, False)], 1),
-            ([twice, Reading("Meet me at the stadium.", -0.2)], 1),
-            ([Reading("Wait! Wait!", -0.05), Reading("Wait!", -0.06)], 0.4),
-        ]:
-            self.assertIs(prefer_single_sentence(readings, seconds), readings[0])
+        self.decoder.encode_english(audio)
+        waveform = self.whisper.feature_extractor.call_args.args[0]
+        np.testing.assert_array_equal(waveform[RATE // 5:-RATE // 10], audio)
+        padded = self.whisper.encode.call_args.args[0]
+        self.assertEqual(padded.shape, (80, 1200))
+        self.assertEqual(padded.dtype, np.float32)
+        np.testing.assert_array_equal(padded[:, :481], features)
+        np.testing.assert_array_equal(padded[:, 481:], -1.0)
 
     def test_gain_is_bounded_and_leaves_silence_and_loud_audio_alone(self):
         for peak, expected in [(0, 0), (0.001, 0.001), (0.01, 0.12), (0.12, 0.35), (0.8, 0.8)]:
@@ -286,20 +274,6 @@ class RecognitionTests(unittest.TestCase):
             result = lift_quiet_speech(samples)
             np.testing.assert_allclose(result, [-expected, 0.0, expected / 2])
             self.assertAlmostEqual(samples[0], -peak)
-
-    def test_near_repeats_require_stronger_evidence_and_protect_meaning(self):
-        once = Reading("Please leave those messages outside the door.", -0.15)
-        for change, score, collapse in [
-            ("message", -0.16, True), ("message", -0.12, False),
-            ("packages", -0.16, False), ("3", -0.16, False),
-        ]:
-            twice = Reading(once.text + " " + once.text.replace("messages", change), score)
-            expected = once if collapse else twice
-            self.assertIs(prefer_single_sentence([twice, once], 3.5), expected)
-        for word, replacement in [("one", "two"), ("not", "now"), ("Lee", "Lea")]:
-            first = Reading(f"Remember to tell them {word} before Tuesday.", -0.1)
-            both = Reading(first.text + " " + first.text.replace(word, replacement), -0.11)
-            self.assertIs(prefer_single_sentence([both, first], 3), both)
 
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]

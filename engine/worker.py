@@ -2,6 +2,7 @@
 import argparse
 from collections import deque
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import json
 import os
 from pathlib import Path
@@ -330,15 +331,28 @@ def speech_features(whisper, audio, frames):
 def prefer_single_sentence(readings, seconds):
     """Resolve a near-tie when one beam loops a whole sentence implausibly fast."""
     best = readings[0]
-    words = [w.casefold() for w in best.words()]
-    half = len(words) // 2
-    if half < 5 or len(words) <= 4 * seconds or words[:half] != words[half:]:
+    parts = re.split(r"(?<=[.!?])\s+", best.text)
+    if len(readings) == 1 or len(parts) != 2:
         return best
-    if not re.search(r"[.!?]\s+\w", best.text):
+    first, second = (Reading(part, best.score).words() for part in parts)
+    if len(first) < 5 or len(first) != len(second) or len(first) * 2 <= 3.5 * seconds:
         return best
+    # A repeated beam can vary inflections. Never collapse a change to a
+    # number, negation, contraction or name on the strength of similarity.
+    for a, b in zip(first, second):
+        if a.casefold() == b.casefold():
+            continue
+        if a[:2] != b[:2] or any(not w.isalpha() or not w.islower() or w in PROTECTED for w in (a, b)):
+            return best
+    left, right = (" ".join(words).casefold() for words in (first, second))
+    if SequenceMatcher(None, left, right).ratio() < 0.9:
+        return best
+    # For a non-identical repeat require the shorter reading to score at
+    # least as well after normalising for length.
+    margin = 0.1 if left == right else 0.0
     for other in readings[1:]:
-        if other.clear_speech and other.score >= best.score - 0.1:
-            if [w.casefold() for w in other.words()] == words[:half]:
+        if other.clear_speech and other.score >= best.score - margin:
+            if " ".join(other.words()).casefold() == left:
                 return other
     return best
 

@@ -287,6 +287,20 @@ class RecognitionTests(unittest.TestCase):
             np.testing.assert_allclose(result, [-expected, 0.0, expected / 2])
             self.assertAlmostEqual(samples[0], -peak)
 
+    def test_near_repeats_require_stronger_evidence_and_protect_meaning(self):
+        once = Reading("Please leave those messages outside the door.", -0.15)
+        for change, score, collapse in [
+            ("message", -0.16, True), ("message", -0.12, False),
+            ("packages", -0.16, False), ("3", -0.16, False),
+        ]:
+            twice = Reading(once.text + " " + once.text.replace("messages", change), score)
+            expected = once if collapse else twice
+            self.assertIs(prefer_single_sentence([twice, once], 3.5), expected)
+        for word, replacement in [("one", "two"), ("not", "now"), ("Lee", "Lea")]:
+            first = Reading(f"Remember to tell them {word} before Tuesday.", -0.1)
+            both = Reading(first.text + " " + first.text.replace(word, replacement), -0.11)
+            self.assertIs(prefer_single_sentence([both, first], 3), both)
+
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]
         self.assertEqual(self.decoder.recognize(self.audio, True, lambda: True), self.alternative.text)

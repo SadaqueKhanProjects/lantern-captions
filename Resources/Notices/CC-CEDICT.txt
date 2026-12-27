@@ -1,0 +1,24 @@
+Lantern offline Mandarin dictionary
+
+Dictionary.sqlite3 is adapted from CC-CEDICT, a community-maintained
+Chinese–English dictionary published by MDBG. Credit goes to MDBG and
+the CC-CEDICT contributors. The original project references CEDICT,
+Copyright (C) 1997, 1998 Paul Andrew Denisowski.
+
+Source and project
+https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+https://cc-cedict.org/wiki/
+
+Snapshot dated 2026-12-26 07:49:28 UTC, mirrored without changes at
+https://github.com/rhcarvalho/cedict/blob/bf677066d31a49ecc65cedc85e6707a8b0fe41c7/cedict_1_0_ts_utf-8_mdbg.txt
+
+Lantern selected simplified Chinese headwords, converted numbered pinyin
+to lowercase tone-marked syllables, cleaned definitions, combined duplicate
+readings, prioritised common words and indexed the data in SQLite.
+
+Both CC-CEDICT and Lantern's adapted dictionary data are licensed under
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+https://creativecommons.org/licenses/by-sa/4.0/
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Provided without warranty. MDBG and the contributors do not endorse Lantern.

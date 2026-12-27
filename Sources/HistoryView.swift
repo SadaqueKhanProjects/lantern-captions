@@ -21,6 +21,8 @@ struct HistoryView: View {
     @State private var query = ""
     @FocusState private var focused: Bool
     @AppStorage("size") private var size = 1.0
+    @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
+    @State private var revealed: UUID?
 
     init(session: Session, initial: HistoryPage? = nil, reviewed: Binding<Caption?>,
          dictionary: Binding<Bool>, highlight: CaptionWord?, popOut: ((HistoryPage) -> Void)? = nil) {
@@ -41,7 +43,15 @@ struct HistoryView: View {
     private var lines: [HistoryLine] {
         let source = page == .current ? session.lines : loaded
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return term.isEmpty ? source : source.filter { $0.matches(term) }
+        guard !term.isEmpty else { return source }
+        return source.filter { line in
+            if mode == .immersion {
+                return [line.caption.chinese, line.caption.pinyin].contains {
+                    $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                }
+            }
+            return line.matches(term)
+        }
     }
 
     var body: some View {
@@ -53,6 +63,11 @@ struct HistoryView: View {
             session.refresh()
             if case let .saved(item) = page { show(item) }
         }
+        .onChange(of: mode) { _, _ in
+            revealed = nil
+            if mode == .immersion { query = "" }
+        }
+        .onChange(of: page) { _, _ in revealed = nil }
         .onChange(of: session.saved) { _, files in
             if case let .saved(item) = page, !files.contains(item) { showLibrary() }
         }
@@ -219,7 +234,7 @@ struct HistoryView: View {
                 .lineLimit(1).frame(height: 36).padding(.horizontal, 17)
                 if searching {
                     HStack {
-                        TextField("English, Chinese or pinyin", text: $query)
+                        TextField(mode == .immersion ? "Chinese or pinyin" : "English, Chinese or pinyin", text: $query)
                             .textFieldStyle(.roundedBorder).focused($focused)
                             .onExitCommand { searching = false; query = "" }
                         Text("\(results.count)").monospacedDigit().foregroundStyle(muted)
@@ -239,13 +254,18 @@ struct HistoryView: View {
                                         Text(line.timecode).font(.system(size: 12, design: .monospaced))
                                             .foregroundStyle(mint)
                                         Spacer()
-                                        tool(reading ? "book.fill" : "book", "Look up this caption", reading) {
-                                            reviewed = line.caption
-                                            dictionary = true
+                                        if mode != .immersion {
+                                            tool(reading ? "book.fill" : "book", "Look up this caption", reading) {
+                                                reviewed = line.caption
+                                                dictionary = true
+                                            }
                                         }
-                                        tool("doc.on.doc", "Copy caption") { copyCaption(line.caption) }
+                                        tool("doc.on.doc", "Copy caption") {
+                                            copyCaption(line.caption, mode: mode, revealed: revealed)
+                                        }
                                     }
-                                    CaptionText(caption: line.caption, scale: size * 0.76, highlight: reading ? highlight : nil)
+                                    CaptionText(caption: line.caption, scale: size * 0.76, revealed: $revealed,
+                                                highlight: reading ? highlight : nil)
                                         .padding(.bottom, 14)
                                     Divider()
                                 }

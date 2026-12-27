@@ -156,15 +156,18 @@ struct HistoryPanel: View {
     @ObservedObject var session: Session
     let initial: HistoryPage
     var resize: (Bool) -> Void
-    @AppStorage("reviewDictionary") private var visible = false
+    var preferences = ReadingPreferences()
     @State private var reviewed: Caption?
 
     var body: some View {
-        DictionaryLayout(caption: reviewed, visible: $visible, history: true) { word in
-            HistoryView(session: session, initial: initial, reviewed: $reviewed, dictionary: $visible, highlight: word)
-                .padding(.top, 8)
+        let sidebar = preferences.sidebar(detached: true)
+        DictionaryLayout(caption: reviewed, visible: sidebar, history: true) { word in
+            VStack(spacing: 0) {
+                ModeBar().padding(.top, 10)
+                HistoryView(session: session, initial: initial, reviewed: $reviewed, dictionary: sidebar, highlight: word)
+            }
         }
         .background(lanternBackground).preferredColorScheme(.dark)
-        .onChange(of: visible) { _, value in resize(value) }
+        .onChange(of: sidebar.wrappedValue) { _, value in resize(value) }
     }
 }

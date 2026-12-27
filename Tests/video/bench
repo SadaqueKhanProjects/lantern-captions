@@ -16,7 +16,7 @@ case "${1:-}" in
         exec "$reader" "$@"
         ;;
     *)
-        echo "Usage: $0 download DIR [--language en|ko] | make INPUT.pcm NEW.mp4 | decode INPUT.mp4 NEW.pcm | play INPUT.mp4 APP_RESOURCES" >&2
+        echo "Usage: $0 download DIR [--language en|ko|confirm] | make INPUT.pcm NEW.mp4 | decode INPUT.mp4 NEW.pcm | play INPUT.mp4 APP_RESOURCES" >&2
         exit 2
         ;;
 esac

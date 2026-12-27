@@ -23,6 +23,7 @@ FLEURS = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 # The manifest hash covers the transcript, clip order and each decoded PCM hash.
 MANIFEST = {
     "en": "62ecc0246bce6b4cac5de08176372d3bfc7feef7828c32cfb7ecc85898d80371",
+    "confirm": "8a9264f9e6b757d2e3b1bdb13a132537155deaeea2dcefaf63f89168e139f74e",
     "ko": "63ba22dcdcab082b55cbd6bb88e9675f80466267c9b9169f962bbef4269571b4",
 }
 
@@ -41,12 +42,17 @@ def fetch(url, limit=1_250_000):
             time.sleep(1 + attempt)
 
 
-def english():
+def english(confirm=False):
     # Fixed test rows, one clip per speaker. Fetch only the required pages.
     indices = {
         "clean": [0, 204, 261, 400, 428, 600, 620, 663, 805, 807, 881, 1001],
         "other": [0, 201, 281, 400, 406, 605, 665, 696, 802, 864, 1013, 1204],
     }
+    if confirm:
+        indices = {
+            "clean": [1045, 1204, 1242, 1288, 1409, 1440, 1474, 1607, 1673, 1800, 1830, 1868],
+            "other": [1216, 1248, 1405, 1449, 1608, 1668, 1803, 1884, 2002, 2044, 2201, 2278],
+        }
     server = "https://datasets-server.huggingface.co"
     prefix = f"{server}/cached-assets/openslr/librispeech_asr/--/{LIBRI}/"
 
@@ -134,7 +140,7 @@ def save(folder, lang, clips):
         entry["seconds"] = len(pcm) / 32000
         entry["sha256"] = hashlib.sha256(pcm).hexdigest()
         records.append(entry)
-    manifest = (json.dumps(records, ensure_ascii=(lang == "en"), indent=2) + "\n").encode()
+    manifest = (json.dumps(records, ensure_ascii=(lang != "ko"), indent=2) + "\n").encode()
     if hashlib.sha256(manifest).hexdigest() != MANIFEST[lang]:
         raise ValueError(f"{lang} benchmark changed. Refusing to publish different fixtures.")
     folder.mkdir(mode=0o700)
@@ -149,13 +155,14 @@ def save(folder, lang, clips):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Scratch directory. Existing fixture folders are never overwritten.")
-    parser.add_argument("--language", choices=["en", "ko"], help="Default downloads both languages")
+    parser.add_argument("--language", choices=["en", "ko", "confirm"],
+                        help="Default downloads both languages. Use confirm for 24 more English speakers.")
     args = parser.parse_args()
     languages = [args.language] if args.language else ["en", "ko"]
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
-    targets = {lang: args.output / (lang + "-human") for lang in languages}
+    targets = {lang: args.output / ("ko-human" if lang == "ko" else "en-human") for lang in languages}
     for folder in targets.values():
         if folder.exists() or folder.is_symlink():
             parser.error(f"Use a fresh destination. Already present at {folder}")
     for lang, folder in targets.items():
-        save(folder, lang, english() if lang == "en" else korean())
+        save(folder, lang, korean() if lang == "ko" else english(confirm=lang == "confirm"))

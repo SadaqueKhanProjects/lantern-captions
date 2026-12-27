@@ -97,13 +97,14 @@ def create(base, manifests, selection, output, bench):
     print(f"{output} {len(track) / (2 * RATE):.3f} seconds", flush=True)
 
 
-def trials():
+def trials(datasets=DATASETS):
     # Fix trial order before tuning. Reserve even source indices for evaluation.
     mixed = [(name, index, effect)
              for index, effect in [(2, "original"), (4, "fast"), (14, "noise"), (20, "hard")]
              for name in DATASETS]
-    yield "mixed", mixed
-    for name in DATASETS:
+    if len(datasets) == 2:
+        yield "mixed", mixed
+    for name in datasets:
         for label, effects in [("original", ["original"]), ("challenge", ["fast", "noise", "hard"])]:
             clips = [(name, n, effects[(n - 1) % len(effects)]) for n in range(1, 25)]
             yield name[:3] + label, clips
@@ -112,21 +113,22 @@ def trials():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path)
+    parser.add_argument("--language", choices=["en", "ko"], help="Build just one language, omitting mixed")
     parser.add_argument("bench", type=Path, nargs="?", default=Path(__file__).with_name("bench"))
     args = parser.parse_args()
     manifests = {}
-    for name in DATASETS:
+    for name in ([args.language + "-human"] if args.language else DATASETS):
         path = args.base / name / "manifest.json"
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             parser.error(f"Missing or invalid fixture manifest at {path}")
         manifests[name] = json.loads(path.read_text(encoding="utf-8"))
         if len(manifests[name]) != 24:
             parser.error(f"Expected 24 clips in {name}")
-    for output, _ in trials():
+    for output, _ in trials(manifests):
         target = args.base / output
         if target.exists() or target.is_symlink():
             parser.error(f"Refusing to overwrite {target}")
-    for output, selection in trials():
+    for output, selection in trials(manifests):
         create(args.base, manifests, selection, output, args.bench.resolve(strict=True))
 
 

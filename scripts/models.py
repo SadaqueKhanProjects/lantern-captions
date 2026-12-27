@@ -53,6 +53,18 @@ ARGOS_FILES = {
     "model/model.bin": "1a039114d9456b6528fabb65b455b6f156319634a0f984b1f6018f7737d67598",
     "README.md": "050e546664f0e70d80b6f83aa1da5f04ee85335f4a1b62d1c89184f76100b5dc",
 }
+MANDARIN_FILES = {
+    "sentencepiece.model": "72600ea476b3e3b76763919c3a30ef5104d9b473b19567d45251f56034264f54",
+    "model/config.json": "b28e3136fc7a103e29585c10c8124849fb01d649531f58e00cbe240111560cd7",
+    "model/shared_vocabulary.json": "c980413009e8041fc42c81730ad4b72ab6cb1313b3b89b1ced261fe5e177b024",
+    "model/model.bin": "edd8c8a6863d36959613ff291074627a1635fab2f51b872ef437e924d238921a",
+    "README.md": "1bb7a1261520b8f7d1f94b7fd108c0ccfd7333a3e40a2256df274df0a2ff1cc8",
+}
+ARGOS_MODELS = {
+    "translate": (ARGOS, ARGOS_SHA, ARGOS_FILES),
+    "mandarin": ("translate-zh_en-1_9", "62e7af5a3a48b530e47b7b3e5c78c2de79073ecd815750d2bf3ab35b4a67da2d",
+                 MANDARIN_FILES),
+}
 
 
 def verified(path, digest):
@@ -74,8 +86,7 @@ def download(url, path, digest):
 def install(root):
     # Stage on the same volume. An interruption never exposes a partial file,
     # and a rerun skips completed files even without an internet connection.
-    translation = root / "translate"
-    (translation / "model").mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as staging:
         temp = Path(staging)
         for group, (base, files) in HUB_MODELS.items():
@@ -86,27 +97,30 @@ def install(root):
                     download(base + name, temp / name, digest)
                     (temp / name).replace(folder / name)
 
-        if all(verified(translation / name, digest) for name, digest in ARGOS_FILES.items()):
-            return
-        archive = temp / f"{ARGOS}.argosmodel"
-        download(f"https://argos-net.com/v1/{archive.name}", archive, ARGOS_SHA)
-        # Unpack only the runtime files and upstream attribution, skipping Stanza.
-        (temp / "model").mkdir()
-        with ZipFile(archive) as package:
-            for name, digest in ARGOS_FILES.items():
-                with package.open(f"{ARGOS}/{name}") as source, (temp / name).open("wb") as out:
-                    shutil.copyfileobj(source, out)
-                if not verified(temp / name, digest):
-                    raise ValueError(f"Unexpected SHA-256 checksum for {name}")
-        for name in ARGOS_FILES:
-            (temp / name).replace(translation / name)
+        for group, (identifier, checksum, files) in ARGOS_MODELS.items():
+            translation = root / group
+            if all(verified(translation / name, digest) for name, digest in files.items()):
+                continue
+            archive = temp / f"{identifier}.argosmodel"
+            download(f"https://argos-net.com/v1/{archive.name}", archive, checksum)
+            # Unpack only the runtime files and upstream attribution, skipping Stanza.
+            (temp / "model").mkdir(exist_ok=True)
+            with ZipFile(archive) as package:
+                for name, digest in files.items():
+                    with package.open(f"{identifier}/{name}") as source, (temp / name).open("wb") as out:
+                        shutil.copyfileobj(source, out)
+                    if not verified(temp / name, digest):
+                        raise ValueError(f"Unexpected SHA-256 checksum for {identifier}/{name}")
+            (translation / "model").mkdir(parents=True, exist_ok=True)
+            for name in files:
+                (temp / name).replace(translation / name)
 
 
 def bundle(root, destination):
     """Copy only checksum-pinned runtime files and model credits on both Macs."""
     install(root)
     groups = {group: files for group, (_, files) in HUB_MODELS.items()}
-    groups["translate"] = ARGOS_FILES
+    groups.update({group: files for group, (_, _, files) in ARGOS_MODELS.items()})
     manifest = {Path(group) / name: digest
                 for group, files in groups.items() for name, digest in files.items()}
     # Reused development bundles may contain unexpected or stale assets.
@@ -137,4 +151,4 @@ if __name__ == "__main__":
             install(root)
     except (OSError, ValueError, BadZipFile) as exc:
         raise SystemExit(f"Model setup failed: {exc}. Rerun setup to retry.") from exc
-    print("Verified Whisper base.en and base, Korean to English OPUS-MT and English to Chinese Argos 1.9.")
+    print("Verified Whisper base.en and base, Korean to English OPUS-MT and both Chinese/English Argos models.")

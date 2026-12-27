@@ -6,11 +6,11 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 ## Download for Intel Macs
 
-[Download Lantern 1.6 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.6.0/Lantern-1.6-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.6.0)
+[Download Lantern 1.7 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.7.0/Lantern-1.7-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.7.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.6 removes verified older transcript files from that folder and keeps only recent captions in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.7 removes verified older transcript files from that folder and keeps only recent captions in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -21,11 +21,12 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 1. Open **Lantern.app** and drag the title bar beside the video. Try scrolling through the four examples in **Preview**. Capture is off. The examples disappear when you start listening.
 2. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
 3. Wait for **Listening** and play English dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
-4. Click **Stop** to finish a session. Lantern stops capturing audio and finishes the last phrase. Start again to add more captions to the same feed. Closing the window quits Lantern and clears the feed.
+4. Click **Stop** to finish a session. Lantern stops capturing audio and adds the final phrase. Leave the window open to scroll, search and review words in the dictionary.
+5. Click **New session** when you are ready to clear the previous captions. They disappear as soon as Lantern reaches **Listening**, even before the first new sentence. If you cancel during setup or the connection fails, you can still review the previous session.
 
 <img src="docs/check-in.png" width="338" alt="Still watching? Countdown with Stop now and Keep listening buttons">
 
-**Hourly check-in.** After an hour of listening, a floating prompt gives you 60 seconds to respond. Choose **Keep listening** to continue the same session for another hour, or **Stop now** to stop immediately. No answer stops capture automatically. You can review the captions until they expire or you quit.
+**Hourly check-in.** After an hour of listening, a floating prompt gives you 60 seconds to respond. Choose **Keep listening** to continue the same session for another hour, or **Stop now** to stop immediately. No answer stops capture automatically. The stopped session stays available for review under the same limits as a manual stop.
 
 The timer starts when listening begins, including silent playback. A separate window keeps the prompt visible even if the caption panel is minimised. It needs no notification permission. The audio cutoff also checks elapsed time after the Mac wakes from sleep.
 
@@ -79,7 +80,7 @@ The dictionary groups Chinese characters into words and includes simple explanat
 - New dialogue continues arriving below while you read. Scroll to the bottom or click **Latest** to follow it again. The up and down arrows move the selection one sentence at a time.
 - Search the feed with the magnifying glass. Searching for `wo men` also finds `wǒ men`.
 - Right-click a sentence to copy or remove it. To clear every sentence, open **Reading settings → Clear all captions** and confirm. Listening continues.
-- **Each caption clears when you quit or 24 hours after it arrives, whichever comes first.** Starting again or responding to an hourly prompt leaves earlier expiry times unchanged.
+- **Each caption clears when a new session starts, when you quit or 24 hours after it arrives, whichever comes first.** Closing the window quits Lantern. Choosing **Keep listening** at the hourly check-in continues the same session and leaves each expiry time unchanged.
 
 ## Build the Intel ZIP from source
 
@@ -151,7 +152,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.6-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.7-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

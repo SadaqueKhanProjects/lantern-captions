@@ -42,6 +42,15 @@ enum ReadingMode: String, CaseIterable {
         }
     }
 
+    /// Learning needs the word order note even when the sidebar is hidden.
+    func needsDictionary(sidebar: Bool, english: Bool) -> Bool {
+        switch self {
+        case .learning: return sidebar || english
+        case .natural: return sidebar
+        case .immersion: return false
+        }
+    }
+
     func englishVisible(enabled: Bool, caption: UUID, revealed: UUID?) -> Bool {
         self == .immersion ? revealed == caption : enabled
     }

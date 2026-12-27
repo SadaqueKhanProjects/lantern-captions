@@ -31,8 +31,10 @@ struct CaptionView: View {
 
     var body: some View {
         let line = example ? previewLine : session.line
-        DictionaryLayout(caption: line?.caption, visible: preferencesStore.sidebar()) { word in
-            panel(line, word: word)
+        let sidebar = preferencesStore.sidebar()
+        let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue, english: showEnglish)
+        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar) { word, order in
+            panel(line, word: word, order: order)
         }
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
@@ -47,12 +49,12 @@ struct CaptionView: View {
         }
     }
 
-    private func panel(_ line: HistoryLine?, word: CaptionWord?) -> some View {
+    private func panel(_ line: HistoryLine?, word: CaptionWord?, order: String?) -> some View {
         VStack(spacing: 0) {
             header
             ModeBar()
             if let line {
-                CurrentCaption(line: line, scale: size * 0.88, highlight: word,
+                CurrentCaption(line: line, scale: size * 0.88, highlight: word, order: order,
                                revealed: $revealed, preview: example, delete: session.delete)
                     .id(line.id)
                 if let issue = session.issue {
@@ -283,7 +285,7 @@ struct CaptionText: View {
     @Binding var revealed: UUID?
     var highlight: CaptionWord? = nil
     @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
-    @State private var order: String?
+    let order: String?
     @State private var preferOrder = false
 
     private func emphasized(_ text: String, _ span: NSRange?) -> Text {
@@ -297,16 +299,6 @@ struct CaptionText: View {
     @AppStorage("pinyin") private var showPinyin = true
 
     var body: some View {
-        text(scale)
-        .task(id: mode == .learning && englishVisible ? caption.id : nil) {
-            guard mode == .learning && englishVisible else { return }
-            if let words = try? await MandarinDictionary.shared.words(for: caption), !Task.isCancelled {
-                order = StudyGloss.wordOrder(words)
-            }
-        }
-    }
-
-    private func text(_ scale: Double) -> some View {
         VStack(alignment: .leading, spacing: 10 * scale) {
             if showPinyin || mode == .immersion {
                 emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))

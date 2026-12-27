@@ -12,6 +12,24 @@ struct CaptionWord: Identifiable, Sendable {
     var id: Int { characterRange.location }
 }
 
+/// One completed request. Missing words indicate a lookup failure, while an
+/// empty array means the lookup succeeded on text with no dictionary tokens.
+struct CaptionStudy {
+    private let id: UUID
+    let words: [CaptionWord]?
+    let order: String?
+
+    init(caption: Caption, dictionary: MandarinDictionary = .shared) async {
+        id = caption.id
+        words = try? await dictionary.words(for: caption)
+        order = words.flatMap(StudyGloss.wordOrder)
+    }
+
+    func matching(_ captionID: UUID?) -> Self? {
+        id == captionID ? self : nil
+    }
+}
+
 /// The dictionary is independent of the speech worker so it also works for saved text.
 /// Keep SQLite and the tokenizer on a separate executor, away from the drawing thread.
 actor MandarinDictionary {

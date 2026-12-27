@@ -1,6 +1,6 @@
 import Foundation
 
-struct Caption: Decodable, Identifiable, Sendable {
+struct Caption: Codable, Identifiable, Sendable {
     let id = UUID()
     let english: String
     let chinese: String

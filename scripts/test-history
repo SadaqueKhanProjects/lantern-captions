@@ -13,3 +13,5 @@ swift_test ReadingModeTests Sources/ReadingMode.swift
 swift_test TranscriptStoreTests Sources/TranscriptStore.swift
 swift_test SessionTests Sources/TranscriptStore.swift Sources/SystemAudio.swift Sources/ListeningLimit.swift \
     Sources/ReviewBuffer.swift Sources/Session.swift
+swift_test ReviewExportTests Sources/TranscriptStore.swift Sources/ReviewBuffer.swift \
+    Sources/MandarinDictionary.swift Sources/StudyGloss.swift Sources/ReviewExport.swift

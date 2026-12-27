@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift_test() {
+    local name="$1"
+    shift
+    local binary=".build/$name-${LANTERN_ARCH:-arm64}"
+    scripts/swiftc -warnings-as-errors Sources/CaptionWorker.swift "$@" "Tests/$name.swift" -o "$binary"
+    "$binary"
+}
+swift_test WorkerDrainTests
+swift_test TranscriptStoreTests Sources/TranscriptStore.swift
+swift_test SessionTests Sources/TranscriptStore.swift Sources/SystemAudio.swift Sources/Session.swift

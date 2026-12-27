@@ -37,6 +37,7 @@ struct CaptionView: View {
     @State private var copyTask: Task<Void, Never>?
 
     private var example: Bool { session.phase == .idle && session.lines.isEmpty }
+    private var reviewing: Bool { !session.active && !session.lines.isEmpty }
     private var results: [HistoryLine] {
         example ? examples : FeedCursor.filter(session.lines, query: query, mode: preferencesStore.mode)
     }
@@ -62,7 +63,13 @@ struct CaptionView: View {
         }
         .onChange(of: session.lines.count) { _, _ in
             cursor.reconcile(in: lines)
-            if session.lines.isEmpty { finishSearch() }
+            if session.lines.isEmpty && searching { finishSearch() }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if phase == .live {
+                confirmClear = false
+                finishSearch()
+            }
         }
         .onChange(of: query) { _, _ in cursor.latest() }
         .alert("Clear all captions?", isPresented: $confirmClear) {
@@ -186,7 +193,7 @@ struct CaptionView: View {
             } else {
                 Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(amber)
                 Text(session.active ? (session.hasSound ? "Listening for English…" : "Play a video with English audio.") :
-                    "Start listening to resume captions.")
+                    "Start listening to begin a new session.")
             }
         }
         .font(.system(size: 15)).foregroundStyle(muted)
@@ -204,10 +211,23 @@ struct CaptionView: View {
         }
     }
 
+    private var statusTitle: String {
+        if example { return "English → Mandarin" }
+        if reviewing { return session.stoppedForInactivity ? "Missed check-in" : "Stopped" }
+        return session.phase.rawValue
+    }
+
     private var statusDetail: String {
+        if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live && !session.hasSound { return "Waiting for audio" }
         return "Clears on quit or in 24h"
+    }
+
+    private var listeningAction: (title: String, help: String) {
+        if session.active { return ("Stop", "Stop listening and keep captions for review.") }
+        if reviewing { return ("New session", "Clear these captions when the new session starts listening.") }
+        return ("Start listening", "Listen to all Mac playback. No microphone or screen images.")
     }
 
     private var footer: some View {
@@ -215,10 +235,10 @@ struct CaptionView: View {
             Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
                 .foregroundStyle(session.hasSound ? mint : muted)
             VStack(alignment: .leading, spacing: 3) {
-                Text(example ? "English → Mandarin" : session.phase.rawValue)
+                Text(statusTitle)
                     .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
                 Text(statusDetail)
-                    .font(.system(size: 11)).foregroundStyle(muted)
+                    .font(.system(size: 11)).foregroundStyle(muted).minimumScaleFactor(0.85)
             }.lineLimit(1)
             Spacer(minLength: 0)
             Button {
@@ -227,7 +247,7 @@ struct CaptionView: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: session.active ? "stop.fill" : "play.fill").font(.system(size: 11))
-                    Text(session.active ? "Stop" : "Start listening").fixedSize()
+                    Text(listeningAction.title).fixedSize()
                         .font(.system(size: 13, weight: .semibold))
                 }
                 .padding(.horizontal, 14).frame(height: 35)
@@ -237,7 +257,7 @@ struct CaptionView: View {
             }
             .buttonStyle(.plain)
             .disabled(session.phase == .finishing)
-            .help("Listen to all Mac playback. No microphone or screen images.")
+            .help(listeningAction.help)
         }
         .padding(.horizontal, 19).frame(height: 65)
         .background(Color.black.opacity(0.10))
@@ -271,7 +291,7 @@ struct CaptionView: View {
             if !session.lines.isEmpty {
                 Button("Clear all captions…") { settings = false; confirmClear = true }
             }
-            Text("Captions clear when you quit or after 24 hours, whichever comes first.")
+            Text("Stop to review. Captions clear when a new session starts, when you quit or after 24 hours, whichever comes first.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Every hour, confirm within 60 seconds to keep listening.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

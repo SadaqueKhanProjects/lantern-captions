@@ -146,6 +146,7 @@ final class Session: ObservableObject {
             let id = sessionID
             Task { await listen(to: source, worker: worker, id: id) }
         case .caption(let line):
+            guard phase == .live || phase == .finishing else { return }
             // Show when the phrase was spoken. Variable recognition latency
             // must not move a caption behind an earlier one or before capture.
             let spoken = Date().addingTimeInterval(-Double(max(0, line.lagMs)) / 1000)
@@ -197,6 +198,9 @@ final class Session: ObservableObject {
                 }
             })
             guard sessionID == id, phase == .requesting else { await source.stop(); return }
+            // Keep the stopped session available through model loading and
+            // permission prompts. Only a successful capture replaces it.
+            clearHistory()
             started = Date()
             phase = .live
             scheduleCheckIn()

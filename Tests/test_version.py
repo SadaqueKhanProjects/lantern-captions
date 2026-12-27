@@ -9,6 +9,12 @@ from scripts import version
 
 
 class VersionTests(unittest.TestCase):
+    def test_first_changelog_entry_identifies_the_app(self):
+        current = version.read()
+        lines = (version.ROOT / "CHANGELOG.md").read_text().splitlines()
+        heading = next(line for line in lines if line.startswith("## "))
+        self.assertEqual(heading, f"## {current.number} (build {current.build})")
+
     def test_bump_resets_lower_components_and_advances_build(self):
         current = version.Version("1.9.9", 99)
         for part, expected in (("patch", "1.9.10"), ("minor", "1.10.0"), ("major", "2.0.0")):

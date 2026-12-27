@@ -22,15 +22,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
+      - name: Check version and build against the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m unittest Tests.test_version -v
+          python3 scripts/version.py check --base "$BASE_SHA"
       - name: Build and extract the Intel download
         run: |
           test "$(uname -m)" = x86_64
           python3 -m venv .venv
           python3 scripts/build-intel
-          ditto -x -k .build/Lantern-*-Intel.zip ".build/Intel Download"
+          archive=$(python3 scripts/version.py archive)
+          (cd .build && shasum -a 256 -c "$archive.sha256")
+          ditto -x -k ".build/$archive" ".build/Intel Download"
           codesign --verify --strict --deep ".build/Intel Download/Lantern.app"
           python3 scripts/check-intel ".build/Intel Download/Lantern.app"
       - name: Check speech context and streaming safeguards

@@ -10,6 +10,7 @@ enum PlaybackTests {
         precondition(speech.count > 32000, "Speech synthesis produced no usable audio")
         let ready = DispatchSemaphore(value: 0)
         let received = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
         let worker = CaptionWorker { event in
             switch event {
             case .ready: ready.signal()
@@ -17,6 +18,7 @@ enum PlaybackTests {
                 precondition(!line.english.isEmpty && !line.pinyin.isEmpty && !line.chinese.isEmpty)
                 print("\(line.lagMs) ms    \(line.english)    \(line.chinese)    \(line.pinyin)")
                 received.signal()
+            case .finished: finished.signal()
             case .warning(let message): print(message)
             case .error(let message): print(message)
             }
@@ -35,6 +37,8 @@ enum PlaybackTests {
         for _ in 0..<3 {
             precondition(received.wait(timeout: .now()) == .success, "Expected at least three captions")
         }
+        worker.finish()
+        precondition(finished.wait(timeout: .now() + 15) == .success, "Worker did not finish cleanly")
         print("Streaming playback passed")
     }
 }

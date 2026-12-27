@@ -11,7 +11,7 @@ struct Caption: Decodable, Identifiable {
 }
 
 enum WorkerEvent: Decodable {
-    case ready, caption(Caption), warning(String), error(String)
+    case ready, caption(Caption), warning(String), error(String), finished
 
     private enum CodingKeys: CodingKey { case type, message }
     private enum Kind: String, Decodable { case ready, caption, warning, error }
@@ -42,6 +42,9 @@ final class CaptionWorker {
     private let writer = DispatchQueue(label: "lantern.audio.write", qos: .userInitiated)
     private let slots = DispatchSemaphore(value: 20)
     private let event: (WorkerEvent) -> Void
+    private enum State { case open, finishing, drained, failed, stopped }
+    private let lock = NSLock()
+    private var state = State.open
 
     init(event: @escaping (WorkerEvent) -> Void) {
         self.event = event
@@ -67,7 +70,7 @@ final class CaptionWorker {
         // A child exiting while a write is in flight should never terminate the app.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
-        DispatchQueue.global(qos: .userInitiated).async { [output, event] in
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             let decoder = JSONDecoder()
             var pending = Data()
             while true {
@@ -80,27 +83,62 @@ final class CaptionWorker {
                         return
                     }
                     event(next)
+                    if case .error = next { return }
                     pending.removeSubrange(...newline)
                 }
                 if pending.count > 65536 { break }
             }
-            event(.error("The language engine stopped. Restart listening or run setup again."))
+            // EOF is only successful when our queued writes and close succeeded,
+            // the final line was complete and the worker exited normally.
+            if pending.isEmpty && lock.withLock({ state == .drained }) {
+                process.waitUntilExit()
+                if process.terminationReason == .exit && process.terminationStatus == 0 {
+                    if lock.withLock({ state == .drained }) { event(.finished) }
+                    return
+                }
+            }
+            if lock.withLock({ state != .stopped }) {
+                event(.error("The language engine stopped. Restart listening or run setup again."))
+            }
         }
     }
 
     // Never wait on a slow inference process from the audio callback.
     func send(_ audio: Data) {
+        lock.lock()
+        guard state == .open else { lock.unlock(); return }
         guard slots.wait(timeout: .now()) == .success else {
+            lock.unlock()
             event(.warning("Skipped some audio to catch up with playback."))
             return
         }
-        writer.async { [slots, input] in
+        writer.async { [self] in
             defer { slots.signal() }
-            try? input.fileHandleForWriting.write(contentsOf: audio)
+            do { try input.fileHandleForWriting.write(contentsOf: audio) }
+            catch { lock.withLock { if state != .stopped { state = .failed } } }
+        }
+        lock.unlock()
+    }
+
+    /// Close stdin after all accepted audio. Captions keep arriving until .finished.
+    func finish() {
+        lock.withLock {
+            guard state == .open else { return }
+            state = .finishing
+            writer.async { [self] in
+                lock.withLock {
+                    guard state == .finishing else { return }
+                    do {
+                        try input.fileHandleForWriting.close()
+                        state = .drained
+                    } catch { state = .failed }
+                }
+            }
         }
     }
 
     func stop() {
+        lock.withLock { state = .stopped }
         if process.isRunning { process.terminate() }
         writer.async { [input] in try? input.fileHandleForWriting.close() }
     }

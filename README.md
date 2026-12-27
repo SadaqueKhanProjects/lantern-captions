@@ -21,13 +21,13 @@ The Intel app launched and processed synthetic speech under Rosetta on Apple sil
 1. Open **Lantern.app** and drag the title bar beside the video. The initial sample is a preview. Capture is off.
 2. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
 3. Wait for **Listening** and play English dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
-4. Click **Stop** to end capture immediately. An unfinished phrase may be lost. Closing the window quits Lantern.
+4. Click **Stop** to finish a session. Lantern stops capturing audio, finishes buffered speech and saves the text. Closing the window or quitting also finishes the session. A new Start begins a separate session.
 
 | Control | Use |
 | --- | --- |
 | Pin | Keep the window above the player. Enabled by default. |
 | Sliders | Adjust text size and background opacity. Hide English to test your recall, or hide characters to focus on pronunciation. |
-| Clock | Review the last 50 captions. Listening continues while you read. **Clear** removes this history. |
+| Clock | Review this session’s captions. Listening continues while you read. After stopping, use **Show in Finder** to find the saved transcript. |
 | Copy | Copy the current pinyin, Chinese and English together to the system clipboard. |
 
 The panel resizes from its edges. Long phrases shrink to fit, then scroll if necessary. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
@@ -54,7 +54,9 @@ The first command downloads Python dependencies and checks the language model fi
 
 - ScreenCaptureKit supplies the Mac audio mix, including speech from other apps. Lantern registers only an audio output. It does not request microphone input, read screen images or change system volume.
 - Listening uses local models and private process pipes. No account, API key, remote transcription service or local network server is needed.
-- Audio buffers and recent captions live in memory. Lantern saves window and reading preferences. Text you explicitly copy goes to the system clipboard.
+- Audio stays in memory. Each nonempty session saves one plain UTF-8 text file under `~/Library/Application Support/Lantern/Sessions`. This is on by default. Turn off **Save sessions on this Mac** before ending a session to keep that session in memory only. The preference applies to future sessions until you change it.
+- Files contain the pinyin, Chinese and English lines, even if some are hidden on screen. Timestamps are approximate elapsed time since listening began. No audio is saved. Files stay on this Mac until deleted. An unexpected force quit can lose the active session.
+- Lantern also remembers window and reading preferences. Text you explicitly copy goes to the system clipboard.
 - Protected players may block capture. If only one player stays silent, try an ordinary local video to check the system audio permission.
 
 ## Timing and language quality
@@ -79,6 +81,7 @@ Run these checks after setup and build. The last command uses the local Samantha
 .venv/bin/python -m unittest discover -s engine/tests -v
 scripts/swiftc -warnings-as-errors Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/audio-tests
 .build/audio-tests
+scripts/test-history
 codesign --verify --strict .build/Lantern.app
 scripts/test-playback
 ```

@@ -23,7 +23,7 @@ struct CaptionView: View {
 
     private var example: Bool { session.phase == .idle }
     private var heading: String {
-        if history { return "Recent · \(session.captions.count)" }
+        if history { return "Recent · \(session.lines.count)" }
         if example { return "Preview" }
         if session.phase == .live { return "Live" }
         if session.phase == .paused { return "Paused" }
@@ -46,6 +46,12 @@ struct CaptionView: View {
             }
             if let warning = session.warning {
                 Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
+            }
+            if session.saveFailed {
+                HStack {
+                    Text("Session not saved").foregroundStyle(amber)
+                    Button("Retry") { session.retrySave() }
+                }
             }
             footer
         }
@@ -87,7 +93,7 @@ struct CaptionView: View {
             }
             tool("clock.arrow.circlepath", history ? "Back to current caption" : "Recent captions", history) {
                 history.toggle()
-            }.disabled(session.captions.isEmpty)
+            }.disabled(session.lines.isEmpty)
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
                 pinned.toggle()
             }
@@ -148,14 +154,16 @@ struct CaptionView: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(spacing: 15) {
-                    ForEach(session.captions.reversed()) { line in
-                        lines(line, scale: size * 0.76)
+                    ForEach(session.lines.reversed()) { line in
+                        lines(line.caption, scale: size * 0.76)
                         Divider()
                     }
                 }.padding(.horizontal, 22).padding(.vertical, 6)
             }
             HStack {
-                Button("Clear") { session.clear(); history = false }
+                if let item = session.lastSaved {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                }
                 Spacer()
                 Button("Back to captions") { history = false }.foregroundStyle(amber)
             }.buttonStyle(.plain).padding(.horizontal, 23).padding(.vertical, 10)
@@ -199,7 +207,7 @@ struct CaptionView: View {
             Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
                 .foregroundStyle(session.hasSound ? mint : muted)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.phase.rawValue).font(.system(size: 13, weight: .medium))
+                Text(session.lastSaved == nil ? session.phase.rawValue : "Session saved").font(.system(size: 13, weight: .medium))
                 Text(session.phase == .live && !session.hasSound ? "Waiting for audio" : "English → Mandarin")
                     .font(.system(size: 11)).foregroundStyle(muted)
             }.lineLimit(1)
@@ -219,6 +227,7 @@ struct CaptionView: View {
                             in: Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(session.phase == .finishing || session.saveFailed)
             .help("Listen to all Mac playback. No microphone or screen images.")
         }
         .padding(.horizontal, 19).frame(height: 65)
@@ -240,7 +249,8 @@ struct CaptionView: View {
             Divider()
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
-            Text("Audio stays on this Mac. Lantern listens to all playback, including other apps.")
+            Toggle("Save sessions on this Mac", isOn: $session.autosave)
+            Text("Only text is saved. Lantern listens to all Mac playback, including other apps.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 218).padding(18).tint(amber)

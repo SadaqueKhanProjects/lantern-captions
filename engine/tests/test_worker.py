@@ -9,7 +9,8 @@ import numpy as np
 
 from engine.worker import (
     BATCH, FRAME, RATE, KoreanSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, input_language, join_tokens, live_phrases, model_input, pcm_blocks, phrases, run, to_pinyin, translate,
+    feed, input_language, join_tokens, lift_quiet_speech, live_phrases, model_input, pcm_blocks, phrases,
+    prefer_single_sentence, run, to_pinyin, translate,
 )
 
 
@@ -72,6 +73,9 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(caption["literal"], "Thank you so much!")
         model.speech.recognize.assert_not_called()
         whisper.encode.assert_called_once()
+        features = whisper.encode.call_args.args[0]
+        self.assertEqual(features.shape, (80, 800))
+        np.testing.assert_array_equal(features[:, 420:], -1.5)
         whisper.model.detect_language.assert_called_once_with(whisper.encode.return_value)
         korean.decoder.decode.assert_called_once_with(whisper.encode.return_value, 3)
         korean.tokenizer.encode.assert_called_once_with("정말 감사합니다.", out_type=str)
@@ -249,14 +253,39 @@ class RecognitionTests(unittest.TestCase):
         self.decoder.decode = Mock(return_value=[self.first, self.alternative])
 
     def test_compact_padding_preserves_the_longest_merged_phrase(self):
-        features = np.ones((80, 450))
+        features = np.ones((80, 481), dtype=np.float32)
         self.whisper.feature_extractor.return_value = features
-        for compact, frames in [(True, 1200), (False, 2200)]:
-            self.decoder.encode_english(self.audio, compact)
+        audio = np.ones(round(RATE * 4.5), dtype=np.float32)
+        for compact, frames in [(True, 600), (False, 800)]:
+            self.decoder.encode_english(audio, compact)
+            waveform = self.whisper.feature_extractor.call_args.args[0]
+            np.testing.assert_array_equal(waveform[RATE // 5:-RATE // 10], audio)
             padded = self.whisper.encode.call_args.args[0]
             self.assertEqual(padded.shape, (80, frames))
-            np.testing.assert_array_equal(padded[:, :450], features)
-            self.assertFalse(padded[:, 450:].any())
+            self.assertEqual(padded.dtype, np.float32)
+            np.testing.assert_array_equal(padded[:, :481], features)
+            np.testing.assert_array_equal(padded[:, 481:], -1.0)
+
+    def test_only_break_a_fast_sentence_loop_with_a_close_matching_beam(self):
+        once = Reading("Meet me at the station.", -0.2)
+        twice = Reading("Meet me at the station. Meet me, at the station!", -0.15)
+        self.decoder.decode.return_value = [twice, once]
+        self.assertEqual(self.decoder.recognize(self.audio, False, lambda: True), once.text)
+        self.assertEqual(self.decoder.previous, once)
+        for readings, seconds in [
+            ([twice, once], 4), ([twice], 1), ([twice, Reading(once.text, -0.5)], 1),
+            ([twice, Reading(once.text, -0.2, False)], 1),
+            ([twice, Reading("Meet me at the stadium.", -0.2)], 1),
+            ([Reading("Wait! Wait!", -0.05), Reading("Wait!", -0.06)], 0.4),
+        ]:
+            self.assertIs(prefer_single_sentence(readings, seconds), readings[0])
+
+    def test_gain_is_bounded_and_leaves_silence_and_loud_audio_alone(self):
+        for peak, expected in [(0, 0), (0.001, 0.001), (0.01, 0.12), (0.12, 0.35), (0.8, 0.8)]:
+            samples = np.array([-peak, 0.0, peak / 2], dtype=np.float32)
+            result = lift_quiet_speech(samples)
+            np.testing.assert_allclose(result, [-expected, 0.0, expected / 2])
+            self.assertAlmostEqual(samples[0], -peak)
 
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]
@@ -346,14 +375,20 @@ class StreamTests(unittest.TestCase):
     def test_continuous_speech_cuts_at_dip_without_sample_loss(self):
         detector = Segmenter()
         output = []
-        for i in range(112):
-            sample = 0.01 if i in (91, 92) else 0.5
+        for i in range(136):
+            sample = 0.01 if i in (110, 111) else 0.5
             phrase = detector.push(np.full(FRAME, sample), 1, i)
             if phrase:
                 output.append(phrase)
-        self.assertEqual(output[0].ended, 91)
+        self.assertEqual(output[0].ended, 110)
         output.append(detector.finish())
-        self.assertEqual(sum(p.samples.size for p in output), 112 * FRAME)
+        self.assertEqual(sum(p.samples.size for p in output), 136 * FRAME)
+
+    def test_longer_phrase_survives_a_six_frame_hesitation(self):
+        detector = Segmenter()
+        for i in range(60):
+            self.assertIsNone(detector.push(np.ones(FRAME), float(i < 54), i))
+        self.assertEqual(detector.push(np.zeros(FRAME), 0.0, 60).ended, 53)
 
     def test_pcm_scaling_and_flush_on_gap_or_eof(self):
         raw = np.full(BATCH, -16384, dtype="<i2").tobytes()

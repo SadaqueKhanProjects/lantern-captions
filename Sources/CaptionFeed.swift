@@ -49,6 +49,7 @@ struct CaptionFeed: View {
     var delete: (UUID) -> Void
 
     @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
+    @AppStorage("english") private var showEnglish = true
     @State private var frames: [UUID: CGRect] = [:]
     @State private var lastGesture: ContinuousClock.Instant?
     @State private var scrollTask: DispatchWorkItem?
@@ -126,6 +127,7 @@ struct CaptionFeed: View {
 
     private func sentence(_ line: HistoryLine) -> some View {
         let active = focused == line.id
+        let english = mode.englishVisible(enabled: showEnglish, caption: line.id, revealed: revealed)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Button {
@@ -147,13 +149,20 @@ struct CaptionFeed: View {
                 .help("Study this sentence")
                 .accessibilityLabel("Study " + line.caption.chinese)
                 .accessibilityAddTraits(active ? .isSelected : [])
+                if english && line.caption.sourceLanguage == "ko" {
+                    Text("From Korean")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(muted.opacity(0.10), in: Capsule())
+                        .help("The English line is translated from Korean audio.")
+                }
                 Spacer()
                 if active && cursor.following {
                     Text("Latest").font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
                         .accessibilityHidden(true)
                 }
             }
-            CaptionText(caption: line.caption, scale: scale, revealed: $revealed,
+            CaptionText(caption: line.caption, scale: scale, englishVisible: english, revealed: $revealed,
                         highlight: active ? highlight : nil)
         }
         .padding(.horizontal, 13).padding(.vertical, 12)

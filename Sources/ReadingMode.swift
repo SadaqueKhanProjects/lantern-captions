@@ -10,7 +10,7 @@ enum ReadingMode: String, CaseIterable {
 
     var help: String {
         switch self {
-        case .natural: return "Read the spoken Mandarin translation with the original English."
+        case .natural: return "Read conversational Mandarin with the English transcript or translation."
         case .learning: return "Study the meaning, word order and dictionary alongside the dialogue."
         case .immersion: return "Read only Mandarin and pinyin. Reveal one English line at a time."
         }

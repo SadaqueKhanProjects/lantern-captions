@@ -8,11 +8,13 @@ Practise Mandarin while watching **English, Korean or Mandarin** videos. A float
 
 ## Download for Intel Macs
 
-[Download Lantern 1.11 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.11.0/Lantern-1.11-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.11.0)
+[Latest Intel download, release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [Version history](CHANGELOG.md)
+
+Under **Assets**, choose the file ending in **-Intel.zip**. From version 1.11.1, choose **Lantern → About Lantern** to check the installed version and build. Both appear in transcript exports so a reviewer can identify the app that produced a caption.
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.11 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -181,7 +183,9 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.11-Intel.zip ".build/Intel Download"
+archive=$(python3 scripts/version.py archive)
+(cd .build && shasum -a 256 -c "$archive.sha256")
+ditto -x -k ".build/$archive" ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/test-history
 LANTERN_ARCH=x86_64 scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"

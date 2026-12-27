@@ -2,11 +2,10 @@ import SwiftUI
 
 let dictionaryWidth: CGFloat = 230
 
-/// Keep the reading position and word selection independent in each window.
+/// Highlight a word only while the dictionary still shows its caption.
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
-    let history: Bool
     @ViewBuilder var content: (CaptionWord?) -> Content
     @State private var selection: CaptionWord?
     @State private var selectionID: UUID?
@@ -14,7 +13,7 @@ struct DictionaryLayout<Content: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             if visible {
-                DictionaryView(caption: caption, visible: $visible, selected: $selection, history: history)
+                DictionaryView(caption: caption, visible: $visible, selected: $selection)
                     .id(caption?.id)
                     .frame(width: dictionaryWidth)
                     .background(Color.black.opacity(0.18))
@@ -35,7 +34,6 @@ private struct DictionaryView: View {
     let caption: Caption?
     @Binding var visible: Bool
     @Binding var selected: CaptionWord?
-    let history: Bool
     @State private var words: [CaptionWord]?
     @State private var hovered: Int?
     @State private var failed = false
@@ -55,7 +53,7 @@ private struct DictionaryView: View {
             .frame(height: 48).padding(.leading, 16).padding(.trailing, 10)
             Divider()
             if caption == nil {
-                hint(history ? "Choose a session, then click the book beside a caption." : "Word meanings will appear here with the caption.")
+                hint("Word meanings will appear here with the caption.")
             } else if failed {
                 hint("Dictionary unavailable. Reinstall Lantern to restore it.")
             } else if let words {
@@ -147,27 +145,5 @@ private struct DictionaryView: View {
         .onHover { over in
             if over { hovered = word.id } else if hovered == word.id { hovered = nil }
         }
-    }
-}
-
-/// A detached review starts compact. Its book buttons can open a separate dictionary
-/// without hiding the live dictionary in the main window.
-struct HistoryPanel: View {
-    @ObservedObject var session: Session
-    let initial: HistoryPage
-    var resize: (Bool) -> Void
-    var preferences = ReadingPreferences()
-    @State private var reviewed: Caption?
-
-    var body: some View {
-        let sidebar = preferences.sidebar(detached: true)
-        DictionaryLayout(caption: reviewed, visible: sidebar, history: true) { word in
-            VStack(spacing: 0) {
-                ModeBar().padding(.top, 10)
-                HistoryView(session: session, initial: initial, reviewed: $reviewed, dictionary: sidebar, highlight: word)
-            }
-        }
-        .background(lanternBackground).preferredColorScheme(.dark)
-        .onChange(of: sidebar.wrappedValue) { _, value in resize(value) }
     }
 }

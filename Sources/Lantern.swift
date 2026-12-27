@@ -7,7 +7,6 @@ import SwiftUI
 final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = Session()
     private var panel: NSPanel!
-    private var historyPanel: NSPanel?
     private let checkInPanel = CheckInPanel()
     private var checkInSubscription: AnyCancellable?
 
@@ -34,7 +33,9 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
             })
         }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 700)
-        let frame = NSRect(x: screen.maxX - 446, y: screen.midY - 188, width: 422, height: 376)
+        // AppKit restores an existing LanternPanel frame after this first-run default.
+        let height = min(530, max(290, screen.height - 64))
+        let frame = NSRect(x: screen.maxX - 446, y: screen.midY - height / 2, width: 422, height: height)
         let window = NSPanel(contentRect: frame,
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
@@ -53,26 +54,37 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 334, height: 290)
         let view = CaptionView(session: session, pinWindow: { [weak self] pinned in
             self?.panel.level = pinned ? .floating : .normal
-            self?.historyPanel?.level = pinned ? .floating : .normal
-        }, openHistory: { [weak self] page in self?.showHistory(page) },
-           resizeDictionary: { [weak self] visible in
-               guard let self else { return }
-               self.resize(self.panel, dictionary: visible)
-           })
+        }, resizeDictionary: { [weak self] visible in
+            self?.resize(dictionary: visible)
+        })
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
         window.setFrameAutosaveName("LanternPanel")
         let defaults = UserDefaults.standard
+        // Make room for a second sentence when upgrading from a single-caption
+        // default. Preserve customised sizes and all subsequent adjustments.
+        if !defaults.bool(forKey: "feedSized") {
+            let oldHeight = window.contentRect(forFrameRect: window.frame).height
+            if [332, 376].contains(oldHeight), oldHeight < height {
+                let top = window.frame.maxY
+                window.setContentSize(NSSize(width: window.frame.width, height: height))
+                var frame = window.frame
+                frame.origin.y = top - frame.height
+                window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: false)
+            }
+            defaults.set(true, forKey: "feedSized")
+        }
         let visible = ReadingPreferences.initialSidebar()
-        resize(window, dictionary: visible, restoring: defaults.bool(forKey: "dictionarySized"))
+        resize(dictionary: visible, restoring: defaults.bool(forKey: "dictionarySized"))
         defaults.set(true, forKey: "dictionarySized")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     // Keep the caption side at its existing width when showing or hiding the dictionary.
-    private func resize(_ window: NSPanel, dictionary visible: Bool, restoring: Bool = false) {
+    private func resize(dictionary visible: Bool, restoring: Bool = false) {
+        guard let window = panel else { return }
         let area = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? window.frame
         let minWidth: CGFloat = 334 + (visible ? dictionaryWidth : 0)
         var frame = window.frame
@@ -80,50 +92,8 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let width = min(area.width, max(minWidth, frame.width + change))
         frame.origin.x = min(area.maxX - width, max(area.minX, frame.maxX - width))
         frame.size.width = width
-        let minHeight: CGFloat = window === panel ? 290 : 220
-        frame.size.height = max(minHeight, frame.height)
-        window.contentMinSize = NSSize(width: minWidth, height: minHeight)
+        window.contentMinSize = NSSize(width: minWidth, height: window.contentMinSize.height)
         window.setFrame(frame, display: true)
-    }
-
-    private func showHistory(_ page: HistoryPage) {
-        let screen = panel.screen?.visibleFrame ?? panel.frame
-        let width: CGFloat = 410
-        let x = panel.frame.minX - width - 12
-        let height = min(580, screen.height - 48)
-        let frame = NSRect(x: x >= screen.minX ? x : panel.frame.maxX + 12,
-                           y: max(screen.minY, panel.frame.maxY - height),
-                           width: width, height: height)
-        let window = historyPanel ?? NSPanel(contentRect: frame,
-            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
-        historyPanel = window
-        window.title = "Lantern · History"
-        window.isReleasedWhenClosed = false
-        window.hidesOnDeactivate = false
-        window.appearance = panel.appearance
-        window.level = panel.level
-        window.collectionBehavior = panel.collectionBehavior
-        window.titlebarSeparatorStyle = .none
-        window.contentMinSize = NSSize(width: 334, height: 220)
-        window.delegate = self
-        let view = HistoryPanel(session: session, initial: page) { [weak self, weak window] visible in
-            guard let window else { return }
-            self?.resize(window, dictionary: visible)
-        }
-        let host = NSHostingView(rootView: view)
-        host.sizingOptions = []
-        window.contentView = host
-        window.setFrameAutosaveName("LanternHistory")
-        resize(window, dictionary: ReadingPreferences.initialSidebar(detached: true), restoring: true)
-        window.setFrame(window.constrainFrameRect(window.frame, to: panel.screen), display: false)
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === historyPanel {
-            historyPanel?.contentView = nil
-            historyPanel = nil
-        }
     }
 
     private func configureMenu() {
@@ -146,7 +116,6 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === historyPanel { return true }
         NSApp.terminate(nil)
         return false
     }

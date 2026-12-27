@@ -6,6 +6,7 @@ import SwiftUI
 final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = Session()
     private var panel: NSPanel!
+    private var historyPanel: NSPanel?
 
     static func main() {
         let app = NSApplication.shared
@@ -35,9 +36,10 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.isMovableByWindowBackground = true
         window.contentMinSize = NSSize(width: 334, height: 238)
-        let view = CaptionView(session: session) { [weak window] pinned in
-            window?.level = pinned ? .floating : .normal
-        }
+        let view = CaptionView(session: session, pinWindow: { [weak self] pinned in
+            self?.panel.level = pinned ? .floating : .normal
+            self?.historyPanel?.level = pinned ? .floating : .normal
+        }, openHistory: { [weak self] page in self?.showHistory(page) })
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
@@ -46,12 +48,52 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func showHistory(_ page: HistoryPage) {
+        let screen = panel.screen?.visibleFrame ?? panel.frame
+        let width: CGFloat = 410
+        let x = panel.frame.minX - width - 12
+        let height = min(580, screen.height - 48)
+        let frame = NSRect(x: x >= screen.minX ? x : panel.frame.maxX + 12,
+                           y: max(screen.minY, panel.frame.maxY - height),
+                           width: width, height: height)
+        let window = historyPanel ?? NSPanel(contentRect: frame,
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
+        historyPanel = window
+        window.title = "Lantern · History"
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.appearance = panel.appearance
+        window.level = panel.level
+        window.collectionBehavior = panel.collectionBehavior
+        window.titlebarSeparatorStyle = .none
+        window.contentMinSize = NSSize(width: 334, height: 220)
+        window.delegate = self
+        let view = HistoryView(session: session, initial: page)
+            .padding(.top, 8).background(lanternBackground).preferredColorScheme(.dark)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        window.setFrameAutosaveName("LanternHistory")
+        window.setFrame(window.constrainFrameRect(window.frame, to: panel.screen), display: false)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === historyPanel {
+            historyPanel?.contentView = nil
+            historyPanel = nil
+        }
+    }
+
     private func configureMenu() {
         let menu = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: "Quit Lantern", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
         NSApp.mainMenu = menu
@@ -63,6 +105,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === historyPanel { return true }
         NSApp.terminate(nil)
         return false
     }

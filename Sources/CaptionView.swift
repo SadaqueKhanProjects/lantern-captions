@@ -1,8 +1,8 @@
 import SwiftUI
 
-private let amber = Color(red: 1, green: 0.76, blue: 0.47)
-private let muted = Color(red: 0.67, green: 0.72, blue: 0.75)
-private let mint = Color(red: 0.43, green: 0.88, blue: 0.74)
+let amber = Color(red: 1, green: 0.76, blue: 0.47)
+let muted = Color(red: 0.67, green: 0.72, blue: 0.75)
+let mint = Color(red: 0.43, green: 0.88, blue: 0.74)
 private let preview = Caption(english: "Where are we going today?",
                               chinese: "我们今天去哪里？",
                               pinyin: "Wǒ men jīn tiān qù nǎ lǐ?", lagMs: 0)
@@ -10,6 +10,7 @@ private let preview = Caption(english: "Where are we going today?",
 struct CaptionView: View {
     @ObservedObject var session: Session
     var pinWindow: (Bool) -> Void
+    var openHistory: (HistoryPage) -> Void
     @AppStorage("pin") private var pinned = true
     @AppStorage("size") private var size = 1.0
     @AppStorage("english") private var showEnglish = true
@@ -17,24 +18,20 @@ struct CaptionView: View {
     @AppStorage("pinyin") private var showPinyin = true
     @AppStorage("opacity") private var opacity = 0.97
     @State private var settings = false
-    @State private var history = false
+    @State var history = false
+    @State private var discard = false
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
 
     private var example: Bool { session.phase == .idle }
-    private var heading: String {
-        if history { return "Recent · \(session.lines.count)" }
-        if example { return "Preview" }
-        if session.phase == .live { return "Live" }
-        if session.phase == .paused { return "Paused" }
-        return "Starting"
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
             if history {
-                recent
+                HistoryView(session: session) { page in
+                    openHistory(page)
+                    history = false
+                }
             } else if let issue = session.issue {
                 problem(issue)
             } else if let current = session.current {
@@ -51,16 +48,19 @@ struct CaptionView: View {
                 HStack {
                     Text("Session not saved").foregroundStyle(amber)
                     Button("Retry") { session.retrySave() }
+                    Button("Discard…") { discard = true }
+                }
+                .padding(.bottom, 8)
+                .alert("Discard unsaved captions?", isPresented: $discard) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Discard", role: .destructive) { session.clear() }
+                } message: {
+                    Text("All captions from this session will be lost.")
                 }
             }
             footer
         }
-        .background(
-            LinearGradient(colors: [Color(red: 0.12, green: 0.16, blue: 0.19),
-                                    Color(red: 0.064, green: 0.085, blue: 0.106)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .opacity(opacity)
-        )
+        .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
         .onAppear { pinWindow(pinned) }
         .onChange(of: pinned) { _, value in pinWindow(value) }
@@ -70,30 +70,27 @@ struct CaptionView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            HStack(spacing: 8) {
-                Circle().fill(session.phase == .live ? mint : amber).frame(width: 7, height: 7)
-                Text(heading.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded))
-                    .tracking(1.5).lineLimit(1)
+            Picker("View", selection: $history) {
+                Text("Current").tag(false)
+                Text("History").tag(true)
             }
-            .foregroundStyle(session.phase == .live ? mint : amber)
-            Spacer()
-            if !history && session.current != nil {
-                tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
-                    guard let line = session.current else { return }
-                    let board = NSPasteboard.general
-                    board.clearContents()
-                    board.setString([line.pinyin, line.chinese, line.english].joined(separator: "\n"), forType: .string)
-                    copied = true
-                    copyTask?.cancel()
-                    copyTask = Task {
-                        try? await Task.sleep(for: .seconds(1.3))
-                        if !Task.isCancelled { copied = false }
+            .labelsHidden().pickerStyle(.segmented).frame(width: 164)
+            Spacer(minLength: 0)
+            if !history {
+                if let line = session.current {
+                    tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
+                        copyCaption(line)
+                        copied = true
+                        copyTask?.cancel()
+                        copyTask = Task {
+                            try? await Task.sleep(for: .seconds(1.3))
+                            if !Task.isCancelled { copied = false }
+                        }
                     }
+                } else if example {
+                    Text("Preview").font(.callout).foregroundStyle(muted)
                 }
             }
-            tool("clock.arrow.circlepath", history ? "Back to current caption" : "Recent captions", history) {
-                history.toggle()
-            }.disabled(session.lines.isEmpty)
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
                 pinned.toggle()
             }
@@ -104,70 +101,17 @@ struct CaptionView: View {
         .padding(.leading, 23).padding(.trailing, 15).frame(height: 48)
     }
 
-    private func tool(_ icon: String, _ hint: String, _ active: Bool = false,
-                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? amber : muted)
-                .frame(width: 29, height: 28)
-                .background(active ? amber.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
-    }
-
-    private func lines(_ caption: Caption, scale: Double) -> some View {
-        VStack(alignment: .leading, spacing: 11 * scale) {
-            if showPinyin {
-                Text(caption.pinyin).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
-                    .foregroundStyle(amber).lineSpacing(3)
-            }
-            if showChinese {
-                Text(caption.chinese).font(.system(size: 29 * scale, weight: .medium))
-                    .tracking(1.2).foregroundStyle(.white).lineSpacing(3)
-            }
-            if showEnglish {
-                Text(caption.english).font(.system(size: 17 * scale))
-                    .foregroundStyle(Color(white: 0.79)).lineSpacing(2)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-    }
-
     private func reading(_ caption: Caption) -> some View {
         ViewThatFits(in: .vertical) {
-            lines(caption, scale: size)
-            lines(caption, scale: size * 0.88)
-            lines(caption, scale: max(0.70, size * 0.76))
+            CaptionText(caption: caption, scale: size)
+            CaptionText(caption: caption, scale: size * 0.88)
+            CaptionText(caption: caption, scale: max(0.70, size * 0.76))
             ScrollView {
-                lines(caption, scale: max(0.70, size * 0.76))
+                CaptionText(caption: caption, scale: max(0.70, size * 0.76))
             }.id(caption.id)
         }
         .padding(.horizontal, 23).padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var recent: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(spacing: 15) {
-                    ForEach(session.lines.reversed()) { line in
-                        lines(line.caption, scale: size * 0.76)
-                        Divider()
-                    }
-                }.padding(.horizontal, 22).padding(.vertical, 6)
-            }
-            HStack {
-                if let item = session.lastSaved {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-                }
-                Spacer()
-                Button("Back to captions") { history = false }.foregroundStyle(amber)
-            }.buttonStyle(.plain).padding(.horizontal, 23).padding(.vertical, 10)
-        }
     }
 
     @ViewBuilder private var waiting: some View {
@@ -202,18 +146,27 @@ struct CaptionView: View {
         }
     }
 
+    private var statusDetail: String {
+        if let saved = session.lastSaved {
+            return ByteCountFormatter.string(fromByteCount: Int64(saved.bytes), countStyle: .file) + " · Text file"
+        }
+        if session.phase == .live && !session.hasSound { return "Waiting for audio" }
+        return session.autosave ? "Auto-save on" : "Auto-save off"
+    }
+
     private var footer: some View {
         HStack(spacing: 8) {
             Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
                 .foregroundStyle(session.hasSound ? mint : muted)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.lastSaved == nil ? session.phase.rawValue : "Session saved").font(.system(size: 13, weight: .medium))
-                Text(session.phase == .live && !session.hasSound ? "Waiting for audio" : "English → Mandarin")
+                Text(session.lastSaved == nil ? (example ? "English → Mandarin" : session.phase.rawValue) : "Session saved")
+                    .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
+                Text(statusDetail)
                     .font(.system(size: 11)).foregroundStyle(muted)
             }.lineLimit(1)
             Spacer(minLength: 0)
             Button {
-                history = false
+                if !session.active { history = false }
                 session.toggle()
             } label: {
                 HStack(spacing: 7) {
@@ -250,9 +203,61 @@ struct CaptionView: View {
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
             Toggle("Save sessions on this Mac", isOn: $session.autosave)
-            Text("Only text is saved. Lantern listens to all Mac playback, including other apps.")
+            Text("Stop or quit to save a text file. Lantern hears all Mac playback, including other apps.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 218).padding(18).tint(amber)
+    }
+}
+
+let lanternBackground = LinearGradient(colors: [Color(red: 0.12, green: 0.16, blue: 0.19),
+                                    Color(red: 0.064, green: 0.085, blue: 0.106)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+
+@MainActor
+func copyCaption(_ line: Caption) {
+    let board = NSPasteboard.general
+    board.clearContents()
+    board.setString([line.pinyin, line.chinese, line.english].joined(separator: "\n"), forType: .string)
+}
+
+func tool(_ icon: String, _ hint: String, _ active: Bool = false,
+                  action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Image(systemName: icon).font(.system(size: 14, weight: .medium))
+            .foregroundStyle(active ? amber : muted)
+            .frame(width: 29, height: 28)
+            .background(active ? amber.opacity(0.12) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
+}
+
+struct CaptionText: View {
+    let caption: Caption
+    let scale: Double
+    @AppStorage("english") private var showEnglish = true
+    @AppStorage("hanzi") private var showChinese = true
+    @AppStorage("pinyin") private var showPinyin = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11 * scale) {
+            if showPinyin {
+                Text(caption.pinyin).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
+                    .foregroundStyle(amber).lineSpacing(3)
+            }
+            if showChinese {
+                Text(caption.chinese).font(.system(size: 29 * scale, weight: .medium))
+                    .tracking(1.2).foregroundStyle(.white).lineSpacing(3)
+            }
+            if showEnglish {
+                Text(caption.english).font(.system(size: 17 * scale))
+                    .foregroundStyle(Color(white: 0.79)).lineSpacing(2)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
     }
 }

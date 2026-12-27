@@ -47,6 +47,7 @@ final class Session: ObservableObject {
     private let makeEngine: (@escaping (WorkerEvent) -> Void) -> SpeechEngine
     private let makeSource: () -> PlaybackSource
     private var started = Date()
+    private var startUptime = ProcessInfo.processInfo.systemUptime
     private var worker: SpeechEngine?
     private var capture: PlaybackSource?
     private var sessionID = UUID()
@@ -74,6 +75,7 @@ final class Session: ObservableObject {
             saved = try store.list()
             listFailed = false
         } catch {
+            saved = []
             listFailed = true
         }
     }
@@ -152,7 +154,7 @@ final class Session: ObservableObject {
             let id = sessionID
             Task { await listen(to: source, worker: worker, id: id) }
         case .caption(let line):
-            let elapsed = Date().timeIntervalSince(started) - Double(line.lagMs) / 1000
+            let elapsed = ProcessInfo.processInfo.systemUptime - startUptime - Double(line.lagMs) / 1000
             let offset = max(lines.last?.offset ?? 0, Int(elapsed))
             lines.append(HistoryLine(offset: offset, caption: line))
         case .finished:
@@ -189,12 +191,17 @@ final class Session: ObservableObject {
                 }
             }, onError: { [weak self] message in
                 DispatchQueue.main.async {
-                    guard let self, self.sessionID == id, self.phase == .live else { return }
-                    self.fail(message)
+                    guard let self, self.sessionID == id else { return }
+                    if self.phase == .requesting { self.fail(message) }
+                    if self.phase == .live {
+                        self.issue = message
+                        self.stop()
+                    }
                 }
             })
             guard sessionID == id, phase == .requesting else { await source.stop(); return }
             started = Date()
+            startUptime = ProcessInfo.processInfo.systemUptime
             phase = .live
         } catch {
             guard sessionID == id, phase == .requesting else { return }

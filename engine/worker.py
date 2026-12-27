@@ -114,7 +114,7 @@ class Segmenter:
         return self.cut(len(self.frames))
 
 
-def pcm_blocks(fd):
+def pcm_blocks(fd, eof):
     """Yield complete blocks or a boundary on an idle pipe, including on EOF."""
     pending = bytearray()
     last_read = None
@@ -125,6 +125,9 @@ def pcm_blocks(fd):
             last_read = None
         data = os.read(fd, 2 * BATCH - len(pending))
         if not data:
+            # Stop closes the pipe. Signal before yielding the final block so
+            # its caption cannot race the live playback age check.
+            eof.set()
             if last_read is not None:
                 yield bytes(pending), last_read, True
             return
@@ -222,10 +225,15 @@ class Models:
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese))
 
 
-def feed(source, pending):
+def feed(source, pending, eof):
     """Keep reading the pipe during inference. Drop stale work under overload."""
     try:
         for phrase in source:
+            if eof.is_set():
+                # No more playback to keep up with. Wait for a free slot
+                # instead of evicting another buffered phrase at shutdown.
+                pending.put((phrase, False))
+                continue
             try:
                 pending.put_nowait((phrase, False))
             except queue.Full:
@@ -243,8 +251,9 @@ def feed(source, pending):
 
 def run(models, fd):
     pending = queue.Queue(maxsize=2)
-    source = phrases(pcm_blocks(fd), models.vad)
-    threading.Thread(target=feed, args=(source, pending), daemon=True).start()
+    eof = threading.Event()
+    source = phrases(pcm_blocks(fd, eof), models.vad)
+    threading.Thread(target=feed, args=(source, pending, eof), daemon=True).start()
     emit("ready")
     last_warning = -float("inf")
     while (item := pending.get()) is not None:
@@ -252,7 +261,7 @@ def run(models, fd):
             raise item
         phrase, dropped = item
         now = monotonic()
-        stale = now - phrase.ended > 2.5
+        stale = now - phrase.ended > 2.5 and not eof.is_set()
         if (dropped or stale) and now - last_warning > 5:
             emit("warning", message="Skipped older audio to catch up with playback.")
             last_warning = now

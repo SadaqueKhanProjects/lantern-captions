@@ -22,6 +22,11 @@ struct SavedSession: Identifiable, Equatable {
     let started: Date
     let bytes: Int
     let url: URL
+    // Detect edits or replacement in Finder between selection and confirmation.
+    fileprivate let device: dev_t
+    fileprivate let inode: ino_t
+    fileprivate let modified: Int
+    fileprivate let nanoseconds: Int
 }
 
 struct TranscriptStore {
@@ -72,7 +77,9 @@ struct TranscriptStore {
             throw CocoaError(.fileReadCorruptFile)
         }
         return (SavedSession(id: id, started: started, bytes: Int(info.st_size),
-                             url: directory.appendingPathComponent(name)), handle)
+                             url: directory.appendingPathComponent(name),
+                             device: info.st_dev, inode: info.st_ino,
+                             modified: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec), handle)
     }
 
     func list() throws -> [SavedSession] {
@@ -153,5 +160,13 @@ struct TranscriptStore {
         defer { close(folder) }
         _ = try checkedFile(session, in: folder)
         guard unlinkat(folder, session.url.lastPathComponent, 0) == 0 else { throw failure() }
+    }
+}
+
+extension HistoryLine {
+    func matches(_ term: String) -> Bool {
+        [caption.english, caption.chinese, caption.pinyin].contains {
+            $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
     }
 }

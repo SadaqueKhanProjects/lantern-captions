@@ -2,20 +2,31 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleName</key><string>Lantern</string>
-    <key>CFBundleDisplayName</key><string>Lantern</string>
-    <key>CFBundleExecutable</key><string>Lantern</string>
-    <key>CFBundleIdentifier</key><string>io.github.lantern-captions.mac</string>
-    <key>CFBundleIconFile</key><string>Lantern.icns</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.11</string>
-    <key>CFBundleVersion</key><string>12</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSAudioCaptureUsageDescription</key>
-    <string>Lantern listens to Mac playback to detect English, Korean or Mandarin and show Chinese characters, pinyin and English on this device.</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>Lantern uses only system audio for local captions. It does not read screen images or the microphone.</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleName</key>
+	<string>Lantern</string>
+	<key>CFBundleDisplayName</key>
+	<string>Lantern</string>
+	<key>CFBundleExecutable</key>
+	<string>Lantern</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.lantern-captions.mac</string>
+	<key>CFBundleIconFile</key>
+	<string>Lantern.icns</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.11.1</string>
+	<key>CFBundleVersion</key>
+	<string>13</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Lantern listens to Mac playback to detect English, Korean or Mandarin and show Chinese characters, pinyin and English on this device.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Lantern uses only system audio for local captions. It does not read screen images or the microphone.</string>
 </dict>
 </plist>

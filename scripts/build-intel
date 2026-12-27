@@ -3,7 +3,6 @@
 from pathlib import Path
 import hashlib
 import os
-import plistlib
 import re
 import shutil
 import subprocess
@@ -11,6 +10,7 @@ import sys
 import tempfile
 
 import models
+import version
 
 
 def run(*args, **kwargs):
@@ -92,8 +92,7 @@ def main():
     os.chdir(Path(__file__).resolve().parents[1])
     build = Path(".build")
     build.mkdir(exist_ok=True)
-    version = plistlib.loads(Path("Resources/Info.plist").read_bytes())["CFBundleShortVersionString"]
-    output = build / f"Lantern-{version}-Intel.zip"
+    output = build / version.read().archive
     with tempfile.TemporaryDirectory(dir=build) as staging:
         app = Path(staging) / "Lantern.app"
         compile_app(app)

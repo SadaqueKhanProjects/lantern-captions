@@ -151,22 +151,20 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        session.expireHistory()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard session.active else { return canQuit() ? .terminateNow : .terminateCancel }
+        guard session.active else { return .terminateNow }
         session.stop {
             // A cancelled startup may complete synchronously, before this method returns.
-            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: self.canQuit()) }
+            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
         }
         return .terminateLater
     }
 
-    private func canQuit() -> Bool {
-        guard session.saveFailed else { return true }
-        let alert = NSAlert()
-        alert.messageText = "This session couldn’t be saved."
-        alert.informativeText = "Keep Lantern open to review the captions or try saving again."
-        alert.addButton(withTitle: "Keep Open")
-        alert.addButton(withTitle: "Quit Without Saving")
-        return alert.runModal() == .alertSecondButtonReturn
+    func applicationWillTerminate(_ notification: Notification) {
+        session.clearHistory()
     }
 }

@@ -63,17 +63,15 @@ enum SessionTests {
         precondition(!gate.forward(now: start) { preconditionFailure() })
     }
 
-    static func checkInFlow(store: TranscriptStore, defaults: UserDefaults) async throws {
+    static func checkInFlow(store: TranscriptStore) async throws {
         var engine: TestEngine!
         let source = TestSource()
-        let session = Session(store: store, defaults: defaults,
+        let session = Session(store: store,
                               timing: .init(interval: .milliseconds(100), responseTime: .milliseconds(600)),
                               makeEngine: { handler in
                                   engine = TestEngine(handler)
                                   return engine
                               }, makeSource: { source })
-        session.autosave = false
-        defer { defaults.removeObject(forKey: "saveSessions") }
         session.toggle()
         try await wait { session.checkIn != nil }
         let first = session.checkIn!
@@ -111,23 +109,21 @@ enum SessionTests {
 
     static func main() async throws {
         let name = "LanternTests-" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: name)!
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
         let store = TranscriptStore(directory: root.appendingPathComponent("Sessions"))
         defer {
-            defaults.removePersistentDomain(forName: name)
             try? FileManager.default.removeItem(at: root)
         }
         checkDeadlines()
-        try await checkInFlow(store: store, defaults: defaults)
+        try await checkInFlow(store: store)
         var engine: TestEngine!
         let source = TestSource()
-        let session = Session(store: store, defaults: defaults, makeEngine: { handler in
+        let session = Session(store: store, makeEngine: { handler in
             engine = TestEngine(handler)
             return engine
         }, makeSource: { source })
 
-        precondition(session.autosave && session.saved.isEmpty)
+        precondition(session.recent.isEmpty && !session.migrationFailed)
         session.toggle()
         try await wait { session.phase == .live }
         for i in 0..<120 { engine.emit(.caption(line(i))) }
@@ -140,55 +136,68 @@ enum SessionTests {
         try await wait { quitReady }
         precondition(!session.active && engine.finishCount == 1)
         let previous = engine!
-        let reopened = Session(store: store, defaults: defaults)
-        precondition(reopened.saved.count == 1)
-        let file = reopened.saved[0]
-        let restored = try reopened.read(file)
-        precondition(restored.count == 121 && restored.last?.caption.english == "Thanks #120")
+        precondition(session.recent.count == 1)
+        let first = session.recent[0]
+        precondition(session.latestID == first.id && first.lines.count == 121)
+        precondition(first.lines.last?.caption.english == "Thanks #120")
+        precondition(!FileManager.default.fileExists(atPath: store.directory.path))
+        let reopened = Session(store: store)
+        precondition(reopened.recent.isEmpty && reopened.current == nil)
 
         session.toggle()
         try await wait { session.phase == .live }
         previous.emit(.caption(line(999)))
         session.stop()
         try await wait { !session.active }
-        precondition(session.lines.isEmpty && session.saved == [file])
+        precondition(session.lines.isEmpty && session.recent.count == 1)
 
-        session.autosave = false
         session.toggle()
         try await wait { session.phase == .live }
         engine.emit(.caption(line(222)))
         try await wait { !session.lines.isEmpty }
-        try session.delete(file)
-        precondition(session.lines.count == 1 && session.saved.isEmpty)
+        session.delete(first.id)
+        precondition(session.lines.count == 1 && session.recent.isEmpty)
         session.stop()
         try await wait { !session.active }
-        let privateSession = Session(store: store, defaults: defaults)
-        precondition(!privateSession.autosave && privateSession.saved.isEmpty)
-
-        // Simulate a save failure without changing permissions or filling the disk.
-        session.autosave = true
-        try FileManager.default.removeItem(at: store.directory)
-        try Data().write(to: store.directory)
-        session.toggle()
-        try await wait { session.phase == .live }
-        engine.emit(.caption(line(333)))
-        engine.emit(.error("Test interruption"))
-        try await wait { session.saveFailed }
-        session.toggle()
-        precondition(!session.active && session.lines.count == 1)
-        try FileManager.default.removeItem(at: store.directory)
-        session.retrySave()
-        precondition(!session.saveFailed && session.saved.count == 1)
-        try session.delete(session.saved[0])
-        precondition(session.saved.isEmpty && session.current == nil)
+        let second = session.recent[0].id
         session.toggle()
         try await wait { session.phase == .live }
         engine.final = line(444)
         source.interrupt?("Capture ended")
         try await wait { !session.active }
         precondition(session.issue == "Capture ended" && engine.finishCount == 1)
-        let interrupted = try session.read(session.saved[0])
-        precondition(interrupted.count == 1 && interrupted.first?.caption.english == "Thanks #444")
-        print("Session boundaries, final caption, quit, private mode, deletion and save retry passed")
+        precondition(session.recent.count == 2 && session.recent.last?.id == second)
+        precondition(session.recent.first?.lines.first?.caption.english == "Thanks #444")
+        session.delete(session.recent[0].id)
+        precondition(session.current == nil && session.recent.count == 1)
+        session.clearHistory()
+        precondition(session.recent.isEmpty && session.lines.isEmpty)
+        precondition(!FileManager.default.fileExists(atPath: store.directory.path))
+
+        try await checkExpiry(store: store)
+        print("In-memory sessions, final caption, quit, deletion, interruptions and rolling expiry passed")
+    }
+
+    static func checkExpiry(store: TranscriptStore) async throws {
+        var engine: TestEngine!
+        let session = Session(store: store, lifetime: 0.8, makeEngine: { handler in
+            engine = TestEngine(handler)
+            return engine
+        }, makeSource: { TestSource() })
+        session.toggle()
+        try await wait { session.phase == .live }
+        engine.emit(.caption(line(1)))
+        try await wait { session.lines.count == 1 }
+        try await Task.sleep(for: .milliseconds(400))
+        engine.emit(.caption(line(2)))
+        try await wait { session.lines.count == 2 }
+        try await wait { session.lines.count == 1 }
+        precondition(session.active && session.current?.english == "Thanks #2")
+        session.stop()
+        try await wait { !session.active }
+        precondition(session.recent.count == 1 && session.lines.count == 1)
+        try await wait { session.recent.isEmpty }
+        precondition(session.current == nil && session.latestID == nil && session.lines.isEmpty)
+        precondition(!FileManager.default.fileExists(atPath: store.directory.path))
     }
 }

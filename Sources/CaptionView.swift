@@ -22,7 +22,6 @@ struct CaptionView: View {
     @AppStorage("opacity") private var opacity = 0.97
     @State private var settings = false
     @State var history = false
-    @State private var discard = false
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
 
@@ -71,20 +70,6 @@ struct CaptionView: View {
             }
             if let warning = session.warning {
                 Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
-            }
-            if session.saveFailed {
-                HStack {
-                    Text("Session not saved").foregroundStyle(amber)
-                    Button("Retry") { session.retrySave() }
-                    Button("Discard…") { discard = true }
-                }
-                .padding(.bottom, 8)
-                .alert("Discard unsaved captions?", isPresented: $discard) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Discard", role: .destructive) { session.clear() }
-                } message: {
-                    Text("All captions from this session will be lost.")
-                }
             }
             footer
         }
@@ -170,11 +155,8 @@ struct CaptionView: View {
 
     private var statusDetail: String {
         if session.stoppedForInactivity { return "No check-in response" }
-        if let saved = session.lastSaved {
-            return ByteCountFormatter.string(fromByteCount: Int64(saved.bytes), countStyle: .file) + " · Text file"
-        }
         if session.phase == .live && !session.hasSound { return "Waiting for audio" }
-        return session.autosave ? "Auto-save on" : "Auto-save off"
+        return "Clears on quit or in 24h"
     }
 
     private var footer: some View {
@@ -182,7 +164,7 @@ struct CaptionView: View {
             Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
                 .foregroundStyle(session.hasSound ? mint : muted)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.lastSaved == nil ? (example ? "English → Mandarin" : session.phase.rawValue) : "Session saved")
+                Text(example ? "English → Mandarin" : session.phase.rawValue)
                     .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
                 Text(statusDetail)
                     .font(.system(size: 11)).foregroundStyle(muted)
@@ -203,7 +185,7 @@ struct CaptionView: View {
                             in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(session.phase == .finishing || session.saveFailed)
+            .disabled(session.phase == .finishing)
             .help("Listen to all Mac playback. No microphone or screen images.")
         }
         .padding(.horizontal, 19).frame(height: 65)
@@ -230,10 +212,13 @@ struct CaptionView: View {
             Divider()
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
-            Toggle("Save sessions on this Mac", isOn: $session.autosave)
+            Divider()
+            Label("Temporary history", systemImage: "clock").font(.headline)
+            Text("Captions clear when you quit or after 24 hours, whichever comes first.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Every hour, confirm within 60 seconds to keep listening.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Stop or quit to save a text file. Lantern hears all Mac playback, including other apps.")
+            Text("Lantern hears playback from all Mac apps. Audio stays in memory.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 218).padding(18).tint(amber)

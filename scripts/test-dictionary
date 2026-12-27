@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+db=$1
+binary=".build/dictionary-tests-${LANTERN_ARCH:-arm64}"
+scripts/swiftc -warnings-as-errors -whole-module-optimization Sources/{CaptionWorker,MandarinDictionary,StudyGloss}.swift \
+    Tests/MandarinDictionaryTests.swift -o "$binary"
+"$binary" "$db"

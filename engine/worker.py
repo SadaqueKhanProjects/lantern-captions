@@ -515,7 +515,9 @@ class MandarinSpeech:
         # The question word already carries the intent. Keep the study text intact.
         model_text = re.sub(r"(?<=[吃喝做]什么)[?？]$", "", chinese)
         source = self.tokenizer.encode(model_text, out_type=str)
-        width = 3 if can_refine() else 1
+        # Stop has no playback deadline. Greedy translation can drop the
+        # action from the last question even with a complete transcription.
+        width = 3 if can_refine() or finishing() else 1
         result = self.translator.translate_batch(
             [source], beam_size=width, num_hypotheses=width, max_decoding_length=80,
             no_repeat_ngram_size=5,

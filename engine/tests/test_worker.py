@@ -301,6 +301,7 @@ class MandarinTests(unittest.TestCase):
         line = self.model.caption(self.audio, continuous=False, can_refine=lambda: False, finishing=lambda: True)
         self.assertEqual(line["recognizer"], "x-asr.zh-en")
         self.assertEqual(line["english"], "Nice weather!")
+        self.assertEqual(self.speech.translator.translate_batch.call_args.kwargs["beam_size"], 3)
         self.speech.decoder.decode.assert_not_called()
 
     def test_invalid_readings_do_not_leak_context_or_appear_in_another_language(self):

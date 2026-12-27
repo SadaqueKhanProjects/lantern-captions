@@ -1,4 +1,8 @@
-"""Local caption worker. stdin is signed 16-bit LE 16 kHz mono, stdout is JSONL."""
+"""Local caption worker. stdin is signed 16-bit LE 16 kHz mono, stdout is JSONL.
+
+The reader thread segments incoming audio while run() owns inference and
+conversation state. Models.caption routes a single phrase and builds its event.
+"""
 import argparse
 from dataclasses import dataclass, field
 import json
@@ -374,6 +378,9 @@ class Models:
         self.speech.encode_english(silence)
 
     def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
+        """Commit context only after a complete caption. Recheck the live budget
+        before each expensive step because more speech can arrive during inference.
+        """
         prior = self.language if continuous else None
         trace = RecognitionTrace()
         language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
@@ -462,9 +469,14 @@ def live_phrases(pending, eof):
         first, phrase = item
         last = first
         now = monotonic()
-        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5 and not pending.empty():
-            # This is the queue's only consumer. Never wait to fill a batch.
-            buffered = pending.get_nowait()
+        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5:
+            # The reader may evict a phrase between a size check and a read.
+            # No neighbour yet means decode now. None means the reader finished.
+            try:
+                buffered = pending.get_nowait()
+            except queue.Empty:
+                yield first, last, phrase, now
+                continue
             if buffered is None:
                 yield first, last, phrase, now
                 return
@@ -500,7 +512,8 @@ def run(models, fd):
             continue
 
         def can_refine():
-            # Reserve time for translation. Stop and backlog use the fastest path.
+            # Stop disables optional retries. The separate finishing flag
+            # preserves the dedicated English and Mandarin decoders on drain.
             return (index == last and not eof.is_set() and pending.empty()
                     and monotonic() - phrase.ended < REFINE_LAG)
 

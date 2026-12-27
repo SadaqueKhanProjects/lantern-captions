@@ -723,6 +723,7 @@ class StreamTests(unittest.TestCase):
         models.caption.side_effect = [{"english": "Line"}] * 4 + [None, {"english": "End"}]
         pending = Mock()
         pending.empty.return_value = True
+        pending.get_nowait.side_effect = queue.Empty
         # Same clock as live playback, with item 2 lost and item 5 too late.
         items = [(i, Phrase(np.ones(RATE), end - 1, end))
                  for i, end in [(0, 1), (1, 2), (3, 3), (4, 10), (5, 11), (6, 14), (7, 15)]]
@@ -734,6 +735,17 @@ class StreamTests(unittest.TestCase):
         self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
+
+    def test_missing_neighbour_does_not_stop_a_live_stream(self):
+        pending = Mock()
+        first = Phrase(np.ones(RATE), 0, 1)
+        later = Phrase(np.ones(RATE), 3, 4)
+        pending.get.side_effect = [(0, first), (2, later), None]
+        pending.get_nowait.side_effect = queue.Empty
+        with patch("engine.worker.monotonic", side_effect=[3.0, 4.1]):
+            batches = list(live_phrases(pending, threading.Event()))
+        self.assertEqual(batches, [(0, 0, first, 3.0), (2, 2, later, 4.1)])
+        pending.get_nowait.assert_called_once()
 
     def test_combine_two_waiting_neighbours_in_order_when_behind(self):
         pending = queue.Queue()

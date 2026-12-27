@@ -1,9 +1,10 @@
+import json
 import os
 import queue
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import numpy as np
 
@@ -93,14 +94,24 @@ class BilingualTests(unittest.TestCase):
         korean.decoder, korean.tokenizer, korean.translator = Mock(), Mock(), Mock()
         whisper = korean.decoder.whisper
         whisper.feature_extractor.return_value = np.zeros((80, 420), dtype=np.float32)
-        whisper.model.detect_language.return_value = [[("<|ko|>", 0.96)]]
-        korean.decoder.decode.return_value = [Reading("정말 감사합니다.", -0.15)]
+        whisper.model.detect_language.return_value = [[("<|ko|>", np.float32(0.96)), ("<|en|>", 0.01)]]
+        korean.decoder.decode.return_value = [
+            Reading("정말 감사합니다.", -0.15), Reading("정말 감사합니다.", -0.21),
+            Reading("정말 감사했습니다.", -0.3),
+        ]
         korean.tokenizer.encode.return_value = ["▁정말", "▁감사합니다", "."]
         korean.translator.translate_batch.return_value = [
             SimpleNamespace(hypotheses=[["▁Thank", "▁you", "▁very", "▁much", "."]])
         ]
         caption = model.caption(np.ones(RATE), continuous=False, can_refine=lambda: True)
         self.assertEqual(caption["sourceLanguage"], "ko")
+        self.assertEqual(caption["sourceText"], "정말 감사합니다.")
+        self.assertEqual(caption["recognizer"], "base.multilingual")
+        self.assertEqual(caption["alternatives"], ["정말 감사했습니다."])
+        self.assertFalse(caption["contextAdjusted"])
+        self.assertAlmostEqual(caption["koreanScore"], 0.96)
+        self.assertAlmostEqual(caption["englishScore"], 0.01)
+        json.dumps(caption, allow_nan=False)
         self.assertEqual(caption["english"], "Thank you very much.")
         self.assertEqual(caption["chinese"], "太感谢你了！")
         self.assertEqual(caption["pinyin"], "Tài gǎn xiè nǐ le！")
@@ -115,6 +126,33 @@ class BilingualTests(unittest.TestCase):
         korean.tokenizer.encode.assert_called_once_with("정말 감사합니다.", out_type=str)
         self.assertEqual(korean.translator.translate_batch.call_args.args[0],
                          [["▁정말", "▁감사합니다", ".", "</s>"]])
+
+    def test_review_preserves_original_korean_punctuation_and_resets_on_next_caption(self):
+        model = fake_models()
+        korean = model.korean = KoreanSpeech.__new__(KoreanSpeech)
+        korean.decoder, korean.tokenizer, korean.translator = Mock(), Mock(), Mock()
+        whisper = korean.decoder.whisper
+        whisper.feature_extractor.return_value = np.zeros((80, 420), dtype=np.float32)
+        whisper.model.detect_language.side_effect = [
+            [[("<|ko|>", 0.95)]], [[("<|en|>", 0.9), ("<|ko|>", float("nan"))]],
+        ]
+        korean.decoder.decode.return_value = [Reading("커피 드시겠어요.", -0.14), Reading("커피 드실래요?", -0.21)]
+        korean.tokenizer.encode.return_value = ["커피"]
+        korean.translator.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["▁Would you like some coffee?"]])
+        ]
+        with patch("engine.worker.translate", return_value=("你想喝咖啡吗？", None)):
+            ko = model.caption(np.ones(RATE), continuous=False, can_refine=lambda: True)
+        korean.tokenizer.encode.assert_called_once_with("커피 드시겠어요?", out_type=str)
+        self.assertEqual(ko["sourceText"], "커피 드시겠어요.")
+        self.assertNotIn("englishScore", ko)
+        model.fast_english.decode.return_value = [Reading("Thank you very much.", -0.1)]
+        en = model.caption(np.ones(RATE), continuous=True, can_refine=lambda: False)
+        self.assertEqual(en["recognizer"], "base.multilingual")
+        self.assertEqual(en["sourceText"], "Thank you very much.")
+        self.assertEqual(en["alternatives"], [])
+        self.assertFalse(en["contextAdjusted"])
+        self.assertNotIn("koreanScore", en)
 
     def test_korean_translation_variants_keep_the_same_mandarin_meaning(self):
         model = fake_models()
@@ -159,13 +197,13 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(ko["chinese"], "这太简单了！")
         self.assertIsNone(model.speech.previous)
         en = model.caption(None, continuous=True, can_refine=budget)
-        model.speech.recognize.assert_called_once_with(None, False, budget)
+        model.speech.recognize.assert_called_once_with(None, False, budget, trace=ANY)
         self.assertEqual(en["sourceLanguage"], "en")
         self.assertIsNone(model.caption(None, continuous=False, can_refine=budget))
         self.assertIsNone(model.language)
         self.assertEqual(model.caption(None, continuous=True, can_refine=budget)["sourceLanguage"], "ko")
         self.assertEqual(model.korean.detect.call_args_list,
-                         [call(None, "en"), call(None, "ko"), call(None, None), call(None, None)])
+                         [call(None, language, trace=ANY) for language in ("en", "ko", None, None)])
 
 
 class RenderingTests(unittest.TestCase):
@@ -196,6 +234,8 @@ class RenderingTests(unittest.TestCase):
         model.speech.recognize.return_value = "I'm running late."
         caption = model.caption(None, continuous=False, can_refine=lambda: True)
         self.assertEqual(caption, {"sourceLanguage": "en", "english": "I'm running late.", "chinese": "我快迟到了。",
+                                   "sourceText": "I'm running late.", "recognizer": "base.en",
+                                   "alternatives": [], "contextAdjusted": False,
                                    "pinyin": "Wǒ kuài chí dào le。", "literal": "I'm about to be late."})
         model.translator.translate_batch.assert_not_called()
 
@@ -313,6 +353,24 @@ class RecognitionTests(unittest.TestCase):
         encoded = self.whisper.encode.return_value
         self.assertEqual(self.decoder.decode.call_args_list, [call(encoded, 3), call(encoded, 2, self.previous)])
         self.assertIsNone(self.decoder.previous)
+
+    def test_review_reports_context_change_and_only_unprompted_alternatives(self):
+        model = fake_models()
+        model.language = "en"
+        model.speech = self.decoder
+        third = Reading("Check the brace again.", -0.32)
+        self.decoder.decode.side_effect = [
+            [self.first, self.alternative, third],
+            [self.alternative, Reading("Only in the prompted pass.", -0.31)],
+        ]
+        with patch("engine.worker.translate", return_value=("再检查一次刹车。", None)):
+            line = model.caption(self.audio, continuous=True, can_refine=lambda: True)
+        self.assertTrue(line["contextAdjusted"])
+        self.assertEqual(line["sourceText"], self.alternative.text)
+        self.assertEqual(line["english"], self.alternative.text)
+        self.assertEqual(line["alternatives"], [self.first.text, third.text])
+        self.assertEqual(line["recognizer"], "base.en")
+        self.assertEqual(self.decoder.decode.call_count, 2)
 
     def test_prompt_cannot_introduce_an_unheard_line_or_echo(self):
         for suggestion in [self.previous, Reading("Check the tires again.", -0.01), Reading(self.alternative.text, -0.9)]:
@@ -459,7 +517,8 @@ class StreamTests(unittest.TestCase):
                 run(models, read_fd)
             self.assertTrue(models.caption.call_args.kwargs["finishing"]())
             self.assertEqual(emit.call_args_list, [
-                call("ready"), call("caption", english="Last words", lagMs=4000),
+                call("ready"), call("caption", english="Last words", lagMs=4000,
+                                    mergedPhrases=1, speechDurationMs=228),
             ])
         finally:
             os.close(read_fd)
@@ -509,6 +568,17 @@ class StreamTests(unittest.TestCase):
             [(first, last, phrase, now)] = list(live_phrases(pending, threading.Event()))
         self.assertEqual((first, last, phrase.started, phrase.ended, now), (3, 4, 1.0, 3.25, 4.0))
         np.testing.assert_array_equal(phrase.samples, np.r_[np.ones(RATE), np.zeros(RATE)])
+
+    def test_review_measures_merged_phrase_span_including_short_pause(self):
+        models = Mock()
+        models.caption.return_value = {"english": "Two parts"}
+        merged = Phrase(np.ones(2 * RATE), 1.0, 3.25)
+        with patch("engine.worker.live_phrases", return_value=[(0, 1, merged, 4.0)]), \
+                patch("engine.worker.threading.Thread"), patch("engine.worker.emit") as emit, \
+                patch("engine.worker.monotonic", return_value=4.0):
+            run(models, 0)
+        emit.assert_called_with("caption", english="Two parts", lagMs=750,
+                                mergedPhrases=2, speechDurationMs=2250)
 
     def test_never_group_across_drops_pauses_long_clips_or_on_time_playback(self):
         for index, start, duration, now in [(3, 2.1, 1, 4), (2, 3.5, 1, 5), (2, 2.1, 3, 5.5), (2, 2.1, 1, 3.2)]:

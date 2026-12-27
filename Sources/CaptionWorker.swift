@@ -1,6 +1,6 @@
 import Foundation
 
-struct Caption: Decodable, Identifiable {
+struct Caption: Decodable, Identifiable, Sendable {
     let id = UUID()
     let english: String
     let chinese: String
@@ -8,18 +8,39 @@ struct Caption: Decodable, Identifiable {
     let lagMs: Int
     let literal: String?
     let sourceLanguage: String?
+    // Local review metadata. Older workers and migrated lines may lack it.
+    let sourceText: String?
+    let recognizer: String?
+    let alternatives: [String]?
+    let contextAdjusted: Bool?
+    let englishScore: Double?
+    let koreanScore: Double?
+    let speechDurationMs: Int?
+    let mergedPhrases: Int?
 
     init(english: String, chinese: String, pinyin: String, lagMs: Int, literal: String? = nil,
-         sourceLanguage: String? = nil) {
+         sourceLanguage: String? = nil, sourceText: String? = nil, recognizer: String? = nil) {
         self.english = english
         self.chinese = chinese
         self.pinyin = pinyin
         self.lagMs = lagMs
         self.literal = literal
         self.sourceLanguage = sourceLanguage
+        self.sourceText = sourceText
+        self.recognizer = recognizer
+        alternatives = nil
+        contextAdjusted = nil
+        englishScore = nil
+        koreanScore = nil
+        speechDurationMs = nil
+        mergedPhrases = nil
     }
 
-    private enum CodingKeys: String, CodingKey { case english, chinese, pinyin, lagMs, literal, sourceLanguage }
+    private enum CodingKeys: String, CodingKey {
+        case english, chinese, pinyin, lagMs, literal, sourceLanguage
+        case sourceText, recognizer, alternatives, contextAdjusted, englishScore, koreanScore
+        case speechDurationMs, mergedPhrases
+    }
 }
 
 enum WorkerEvent: Decodable {

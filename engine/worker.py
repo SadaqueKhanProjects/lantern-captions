@@ -1,8 +1,9 @@
 """Local caption worker. stdin is signed 16-bit LE 16 kHz mono, stdout is JSONL."""
 import argparse
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -281,6 +282,29 @@ class Reading:
         return re.findall(r"\d+(?:[.,:]\d+)*|\w+(?:'\w+)*|[£$€%+-]", self.text.replace("’", "'"))
 
 
+@dataclass
+class RecognitionTrace:
+    """One caption's unprompted hypotheses. Never retained on a model."""
+
+    scores: dict = field(default_factory=dict)
+    readings: list = field(default_factory=list)
+
+    def fields(self, language, english, recognizer):
+        first = self.readings[0].text if self.readings else None
+        # Korean translation can restore punctuation. Preserve the ASR output
+        # before that step, separately from the English study line.
+        source = first if language == "ko" else english
+        others = dict.fromkeys(r.text for r in self.readings if r.text != source)
+        result = dict(sourceText=source, recognizer=recognizer, alternatives=list(others)[:2],
+                      contextAdjusted=first is not None and first != source)
+        # Detector scores are for language identification, not word accuracy.
+        for token, key in (("<|en|>", "englishScore"), ("<|ko|>", "koreanScore")):
+            score = self.scores.get(token)
+            if score is not None and math.isfinite(score):
+                result[key] = float(score)
+        return result
+
+
 PROTECTED = set("""
     yes no not never none neither nor nobody nothing nowhere cannot without hardly
     zero one two three four five six seven eight nine ten eleven twelve thirteen
@@ -366,12 +390,14 @@ class SpeechDecoder:
         # tests. Keep the same input even when reducing the beam under load.
         return self.whisper.encode(speech_features(self.whisper, audio, 1200))
 
-    def recognize(self, audio, continuous, can_refine):
+    def recognize(self, audio, continuous, can_refine, *, trace=None):
         previous = self.previous if continuous else None
         self.previous = None
         encoded = self.encode_english(audio)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
+        if trace is not None:
+            trace.readings = readings
         if not readings:
             return None
         best = readings[0]
@@ -414,14 +440,18 @@ class KoreanSpeech:
         self.tokenizer = tokenizer
         self.translator = translator
 
-    def detect(self, audio, previous):
+    def detect(self, audio, previous, *, trace=None):
         whisper = self.decoder.whisper
         encoded = whisper.encode(speech_features(whisper, audio, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
+        if trace is not None:
+            trace.scores = scores
         return input_language(scores, previous, len(audio) / RATE), encoded
 
-    def to_english(self, encoded, can_refine):
+    def to_english(self, encoded, can_refine, *, trace=None):
         readings = self.decoder.decode(encoded, 3 if can_refine() else 1)
+        if trace is not None:
+            trace.readings = readings
         if not readings or not HANGUL.search(readings[0].text):
             return None
         text = readings[0].text
@@ -486,24 +516,28 @@ class Models:
 
     def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
         prior = self.language if continuous else None
-        language, encoded = self.korean.detect(audio, prior)
+        trace = RecognitionTrace()
+        language, encoded = self.korean.detect(audio, prior, trace=trace)
+        recognizer = "base.multilingual"
         self.language = None
         # A translated line must never bias the next English transcription.
         previous = self.speech.previous if prior == language == "en" else None
         if language == "ko":
             self.speech.previous = None
-            english = self.korean.to_english(encoded, can_refine)
+            english = self.korean.to_english(encoded, can_refine, trace=trace)
         elif not can_refine() and not finishing():
             # Reuse features only for a live backlog. Keep beam search on
             # this single pass, but never seed another prompt from it.
             # On Stop there is no playback to catch, so use base.en below.
             self.speech.previous = None
             readings = self.fast_english.decode(encoded, 3)
+            trace.readings = readings
             english = readings[0].text if readings else None
             if english and (HANGUL.search(english) or not re.search("[A-Za-z0-9]", english)):
                 return None
         else:
-            english = self.speech.recognize(audio, prior == "en", can_refine)
+            recognizer = "base.en"
+            english = self.speech.recognize(audio, prior == "en", can_refine, trace=trace)
         if not english:
             return None
 
@@ -514,7 +548,7 @@ class Models:
             return None
         self.language = language
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal,
-                    sourceLanguage=language)
+                    sourceLanguage=language, **trace.fields(language, english, recognizer))
 
 
 def feed(source, pending, eof):
@@ -601,7 +635,9 @@ def run(models, fd):
                                  finishing=eof.is_set)
         previous_end = phrase.ended if caption else None
         if caption:
-            emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000))
+            emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000),
+                 mergedPhrases=last - index + 1,
+                 speechDurationMs=round(max(0, phrase.ended - phrase.started) * 1000))
 
 
 if __name__ == "__main__":

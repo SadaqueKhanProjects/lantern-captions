@@ -86,6 +86,10 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func configureMenu() {
         let menu = NSMenu()
         let app = NSMenu()
+        // AppKit reads both the release number and the build from Info.plist.
+        app.addItem(withTitle: "About Lantern", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                    keyEquivalent: "").target = NSApp
+        app.addItem(.separator())
         app.addItem(withTitle: "Quit Lantern", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
         let edit = NSMenu(title: "Edit")

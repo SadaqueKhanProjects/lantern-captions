@@ -1,0 +1,75 @@
+# Follow a caption through Lantern
+
+Start in [Lantern.swift](../Sources/Lantern.swift) for the window and app lifecycle, or [Session.swift](../Sources/Session.swift) for the state of a listening session. For build commands and targeted tests, see [AGENTS.md](../AGENTS.md).
+
+```mermaid
+flowchart TD
+    App["Lantern · floating panel"] --> Session["Session · main actor"]
+    Session -->|start worker| Bridge["CaptionWorker · Swift pipes"]
+    Session -->|after ready| Capture["SystemAudio · ScreenCaptureKit"]
+    Capture --> Gate{"ListeningLimit allows audio?"}
+    Gate -->|yes| Bridge
+    Bridge -->|PCM on stdin| Reader["audio_frames · boundaries and voice detection"]
+    Reader --> Queue["feed · two waiting phrases"]
+    Queue --> Decode["live_phrases → Models.caption"]
+    Decode -->|JSON lines on stdout| Bridge
+    Bridge -->|WorkerEvent| Session
+    Session --> Screen["CaptionView · latest line"]
+    Screen --> Study["DictionaryLayout · word list and note"]
+    Session --> Review["ReviewBuffer · retained text"]
+    Review -->|explicit save after Stop| File["ReviewExport · local JSON"]
+```
+
+## Start and stop
+
+| Phase | What has happened | What a change must preserve |
+| --- | --- | --- |
+| `idle` or `paused` | The panel can show a preview, migrated line or stopped caption. | Export requires a finished, nonempty review. |
+| `loading` | Swift starts one isolated worker and waits for `ready`. | Keep the previous review while the models load. Reject callbacks carrying an old session ID. |
+| `requesting` | [SystemAudio](../Sources/SystemAudio.swift) is starting capture. | A cancellation or denied permission must leave the previous review available. |
+| `live` | The successful connection clears the old review and consumes the one-session opt-in. | The [listening gate](../Sources/ListeningLimit.swift) checks its deadline on each callback, even if the main actor is busy. |
+| `finishing` | Stop closes the gate, stops capture and drains accepted writes. | Still accept the final caption. Finish the review only after completion or an explicit failure. |
+
+[CheckInPanel](../Sources/CheckInPanel.swift) presents the hourly prompt. Its response window lasts 60 seconds. Only a response for the current window can extend the deadline. The UI timer and audio gate share a continuous clock that advances during sleep.
+
+## Two pipes and two queues
+
+[CaptionWorker.swift](../Sources/CaptionWorker.swift) sends signed little-endian 16-bit mono PCM at 16 kHz. The capture callback never waits for inference. A serial writer accepts up to 20 outstanding writes. When full, the bridge skips new input and raises an input warning.
+
+[worker.py](../engine/worker.py) starts a reader thread. [audio_frames.py](../engine/audio_frames.py) reads four 32 ms frames per full block, keeps voice detector history and cuts at pauses or a quiet boundary in long speech. The reader queues at most two waiting phrases. Live overload can evict old phrases. An index gap invalidates conversational context. A busy decoder can combine two adjacent phrases without waiting for more audio.
+
+An idle pipe flushes buffered audio after 320 ms and leaves the process running. Closing stdin signals Stop. The reader drains remaining work and the decoder stops rejecting stale phrases. The optional refinement budget and the finishing flag have different meanings. Stop still uses the dedicated English and Mandarin paths.
+
+The live thresholds in [worker.py](../engine/worker.py) serve different purposes. `REFINE_LAG` budgets optional work. `MAX_LAG` tests phrase age **before** inference. A long inference can still produce a larger `lagMs`. `CONTEXT_GAP` limits reuse of the last clear line when the next phrase arrives.
+
+The worker reserves stdout for one JSON object per line. Python emits `ready`, `caption`, `warning` and `error`. Swift emits `.finished` locally after the queued writes drain, the last JSON line completes and the process exits successfully. Keep diagnostics off stdout. [ReviewBuffer](../Sources/ReviewBuffer.swift) maps specific warning strings to export categories. Change the producer and consumer together.
+
+## From speech to study text
+
+[Models.detect and Models.caption](../engine/worker.py) choose a route for **each phrase**. A previous language may help with a short ambiguous reply. A close Korean/Mandarin decision can reuse the same features in a longer window if the time budget allows.
+
+| Spoken language | Normal route | When behind |
+| --- | --- | --- |
+| English | Whisper base.en → English → conversational Mandarin | Reuse multilingual features and avoid seeding the next prompt. |
+| Korean | Multilingual Whisper → OPUS-MT English → conversational Mandarin | Reduce the search width. |
+| Mandarin | X-ASR → Simplified Chinese → English gloss | Reuse multilingual Whisper to recognise the Chinese. |
+
+Mandarin speech goes directly to the study line after script normalisation. The original reading remains in `sourceText`. For English and Korean, [rendering.py](../engine/rendering.py) tries [conversation.py](../engine/conversation.py) before batching remaining sentences for translation. All routes generate pinyin from the final Chinese. The Swift dictionary must agree with pinyin contraction rules such as 哪儿.
+
+When a language test fails, use [test_worker.py](../engine/tests/test_worker.py) for queue timing, detector decisions, recognition candidates and output. Use [test_conversation.py](../engine/tests/test_conversation.py) for idioms and context. For a full check with packaged models run [scripts/test-korean](../scripts/test-korean).
+
+## Display and retention
+
+- [CaptionView](../Sources/CaptionView.swift) shows one line. [ReadingMode](../Sources/ReadingMode.swift) governs English visibility, reveal and clipboard behaviour. In Immersion a reveal belongs to one caption ID.
+- [DictionaryLayout](../Sources/DictionaryView.swift) owns the current lookup. [MandarinDictionary](../Sources/MandarinDictionary.swift) serialises tokenisation and SQLite access. [StudyGloss](../Sources/StudyGloss.swift) supplies context and word order. Ignore late results for replaced captions.
+- The default review replaces its previous entry. The opt-in review keeps text from one session in memory. Each line expires after 24 hours. Starting a new capture successfully or quitting clears retained text. [TranscriptStore](../Sources/TranscriptStore.swift) handles legacy migration.
+- [ReviewExport](../Sources/ReviewExport.swift) computes word meanings when saving, even for hidden fields. The session rechecks expiry before writing. The user owns that file independently of session cleanup. See [review fields and privacy](agent-review.md).
+
+[SessionTests.swift](../Tests/SessionTests.swift) uses a fake source and worker to exercise phase changes and timeouts. [ReviewExportTests.swift](../Tests/ReviewExportTests.swift) checks the JSON contract and file handling. [MandarinDictionaryTests.swift](../Tests/MandarinDictionaryTests.swift) checks word ranges, readings, grammar and fallback behaviour against a built dictionary.
+
+## Troubleshooting order
+
+1. **No input** — Check permission, the capture phase and the sound indicator. The indicator samples amplitude. It cannot confirm that speech was detected.
+2. **Missing lines** — Compare `audioInputOverrun` with `recognitionBacklog`, then inspect phrase timing and merged counts. Warning counts cannot tell you how many words were lost.
+3. **Wrong meaning** — Compare a trusted reference with the selected language and raw source, then inspect each translation stage. A detector score measures language evidence. It cannot validate a transcription.
+4. **Wrong reading or highlight** — Check the displayed Chinese, tone-marked pinyin, token boundaries and original string ranges in that order. Repeated words have different offsets.

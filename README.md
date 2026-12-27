@@ -6,11 +6,11 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 ## Download for Intel Macs
 
-[Download Lantern 1.5 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.5.0/Lantern-1.5-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.5.0)
+[Download Lantern 1.6 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.6.0/Lantern-1.6-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.6.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.5 removes verified older transcript files from that folder and keeps only recent captions in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.6 removes verified older transcript files from that folder and keeps only recent captions in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -18,39 +18,39 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 
 ## Watch a video
 
-1. Open **Lantern.app** and drag the title bar beside the video. The initial sample is a preview. Capture is off.
+1. Open **Lantern.app** and drag the title bar beside the video. Try scrolling through the four examples in **Preview**. Capture is off. The examples disappear when you start listening.
 2. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
 3. Wait for **Listening** and play English dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
-4. Click **Stop** to finish a session. Lantern stops capturing audio, finishes the last phrase and keeps the session in History. A new Start begins a separate session. Closing the main window quits Lantern and clears all history.
+4. Click **Stop** to finish a session. Lantern stops capturing audio and finishes the last phrase. Start again to add more captions to the same feed. Closing the window quits Lantern and clears the feed.
 
 <img src="docs/check-in.png" width="338" alt="Still watching? Countdown with Stop now and Keep listening buttons">
 
-**Hourly check-in.** After an hour of listening, a floating prompt gives you 60 seconds to respond. Choose **Keep listening** to continue the same session for another hour, or **Stop now** to stop immediately. No answer stops capture automatically. You can review the captions in History until they expire or you quit.
+**Hourly check-in.** After an hour of listening, a floating prompt gives you 60 seconds to respond. Choose **Keep listening** to continue the same session for another hour, or **Stop now** to stop immediately. No answer stops capture automatically. You can review the captions until they expire or you quit.
 
-The timer starts when listening begins, including silent playback. A separate window keeps the prompt independent of History or a minimised caption panel. It needs no notification permission. The audio cutoff also checks elapsed time after the Mac wakes from sleep.
+The timer starts when listening begins, including silent playback. A separate window keeps the prompt visible even if the caption panel is minimised. It needs no notification permission. The audio cutoff also checks elapsed time after the Mac wakes from sleep.
 
 | Control | Use |
 | --- | --- |
 | Pin | Keep the window above the player. Enabled by default. |
 | Sliders | Adjust text size and background opacity. Hide English to test your recall, or hide characters to focus on pronunciation. |
-| Current | Read the newest caption while the video plays. |
-| History | Scroll through this session or open an earlier one. Listening continues while you read. |
-| Overlapping windows | Pop out History and return the main panel to Current. Closing the second window leaves listening running. |
-| Copy | Copy pinyin, Chinese and English. Learning includes a literal explanation when available. Immersion omits English until you reveal it. |
+| Up and down arrows | Move one sentence at a time. The dictionary follows the highlighted sentence. |
+| Latest | Jump to the newest caption and resume automatic scrolling. |
+| Magnifying glass | Filter captions by English, pinyin or Chinese. Close search to return to the newest caption. |
+| Copy | Copy the highlighted caption’s pinyin, Chinese and English. Learning includes a literal explanation when available. Immersion omits English until you reveal it. |
 
-The panel resizes from its edges. Long phrases shrink to fit, then scroll if necessary. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
+The panel resizes from its edges. When a caption is taller than the window, Lantern shows its beginning so you can read the pinyin first. Scroll down to see the rest. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
 
 ## Choose how to study
 
-Every mode uses the same conversational Mandarin. Choose a mode below **Current** and **History**. Both windows follow your choice, and Lantern remembers it next time.
+Every mode uses the same conversational Mandarin. Choose a mode at the top of the window. Lantern remembers your choice next time.
 
 | Mode | What you see |
 | --- | --- |
 | **Learning** (default) | Pinyin, characters, the English dialogue, a study note and the dictionary. |
 | **Natural** | A compact caption with pinyin, characters and the original English. You can open the dictionary separately. |
-| **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. History search uses only Chinese and pinyin. |
+| **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. Search uses only Chinese and pinyin. |
 
-<img src="docs/immersion.png" width="422" alt="Immersion mode showing 我快迟到了 with pinyin and a Show English button">
+<img src="docs/immersion.png" width="652" alt="Immersion with a Show English button under each sentence">
 
 Try the preview in **Learning**. “I'm running late” becomes **我快迟到了。** The **Literal meaning** is “I'm about to be late.” Click the arrows beside the label to see **Word order** instead, with a dot between each word and brackets for grammar notes. Here you’ll see **I · about to · be late · [change]**.
 
@@ -58,7 +58,7 @@ Lantern has full English explanations for a selection of common expressions. For
 
 ## Understand each word
 
-The left-hand **Dictionary** follows the current caption. Read from top to bottom in Mandarin word order.
+The left-hand **Dictionary** follows the highlighted sentence. Read from top to bottom in Mandarin word order.
 
 | Chinese | Pinyin | English |
 | --- | --- | --- |
@@ -69,20 +69,17 @@ The left-hand **Dictionary** follows the current caption. Read from top to botto
 
 Click a word to highlight its characters and pinyin in the sentence. An arrow indicates additional meanings. Click again to clear the highlight. Scroll the sidebar for longer captions. Use the sidebar icon to hide or restore the dictionary.
 
-In **History**, click the book beside any caption to study it while listening continues. **Latest** takes you to the newest phrase. A separate History window can show its own dictionary.
-
 The dictionary groups Chinese characters into words and includes simple explanations for grammar particles. A word may have several English meanings. The matching uses the displayed pronunciation and the English line as clues, so a definition can be wrong for the scene. Unrecognised compounds may be split into smaller words. Names and slang can be missing.
 
-## Review and delete sessions
+## Scroll back to study a sentence
 
-<img src="docs/history.png" width="640" alt="History with a selected caption, word meanings and English explanations">
+<img src="docs/feed.png" width="652" alt="An earlier sentence selected in the caption feed, with its dictionary on the left and a Latest button above it">
 
-<img src="docs/sessions.png" width="640" alt="Temporary sessions with start time, caption count, expiry policy and delete controls">
-
-- Choose **History** during playback to scroll back. Incoming captions leave your reading position alone. Choose **Latest** to jump to the newest phrase.
-- Click the magnifying glass to search the open transcript in English, Chinese or pinyin. Searching for `wo men` also finds `wǒ men`.
-- Click **Sessions** to see recent sessions, newest first. Click a date to reopen a transcript. The trash icon clears a stopped session immediately after confirmation.
-- **Each caption disappears when you quit or 24 hours after it arrived, whichever comes first.** Expiry also applies while you are listening. Starting another session or responding to an hourly prompt never extends the lifetime of earlier captions. Closing just the detached History panel leaves the app running.
+- Scroll up in the caption pane to review older sentences. A mint strip shows which sentence the dictionary is explaining. Click any sentence or its book icon to select it directly.
+- New dialogue continues arriving below while you read. Scroll to the bottom or click **Latest** to follow it again. The up and down arrows move the selection one sentence at a time.
+- Search the feed with the magnifying glass. Searching for `wo men` also finds `wǒ men`.
+- Right-click a sentence to copy or remove it. To clear every sentence, open **Reading settings → Clear all captions** and confirm. Listening continues.
+- **Each caption clears when you quit or 24 hours after it arrives, whichever comes first.** Starting again or responding to an hourly prompt leaves earlier expiry times unchanged.
 
 ## Build the Intel ZIP from source
 
@@ -107,8 +104,8 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 - ScreenCaptureKit supplies the Mac audio mix, including speech from other apps. Lantern registers only an audio output. It does not request microphone input, read screen images or change system volume.
 - Listening uses local models and private process pipes. No account, API key, remote transcription service or local network server is needed.
 - Audio and captions stay in memory. Lantern does not write new transcripts to disk. This applies to all reading modes, including English hidden in Immersion.
-- On launch, Lantern checks its old Sessions folder. It removes verified transcript files from versions 1.1–1.4. Only captions less than 24 hours old enter temporary History, with their remaining time. It leaves unrelated files alone. If an old file cannot be safely verified or removed, check **History → Sessions** and review the folder in Finder.
-- Lantern also remembers window and reading preferences. Text you explicitly copy goes to the system clipboard. Copies and backups outside the app are separate from History.
+- On launch, Lantern checks its old Sessions folder. It removes verified transcript files from versions 1.1–1.4. Only captions less than 24 hours old enter the feed, with their remaining time. It leaves unrelated files alone. If an old file cannot be safely verified or removed, check **Reading settings** and review the folder in Finder.
+- Lantern also remembers window and reading preferences. Text you explicitly copy goes to the system clipboard. Copies and backups outside the app are separate from the feed.
 - Protected players may block capture. If only one player stays silent, try an ordinary local video to check the system audio permission.
 
 ## Timing and language quality
@@ -127,7 +124,7 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
 2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper base.en, CTranslate2 with Argos English to Chinese, and pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
-3. [Session.swift](Sources/Session.swift) handles start, stop, errors and history. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CaptionView.swift](Sources/CaptionView.swift) and [HistoryView.swift](Sources/HistoryView.swift) share the caption layout.
+3. [Session.swift](Sources/Session.swift) handles start, stop, errors and temporary captions. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CaptionFeed.swift](Sources/CaptionFeed.swift) tracks the visible sentences. [FeedCursor.swift](Sources/FeedCursor.swift) coordinates scrolling, selection and search.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
 [Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c) and Argos English to Chinese 1.9. The translation package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
@@ -154,7 +151,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.5-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.6-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

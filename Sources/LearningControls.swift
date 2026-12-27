@@ -1,27 +1,25 @@
 import SwiftUI
 
-/// Both windows follow one mode, with independent sidebar preferences.
+/// Learning and Natural remember their own sidebar visibility.
 struct ReadingPreferences: DynamicProperty {
     @AppStorage(ReadingMode.preference) var mode = ReadingMode.initial
     @AppStorage("dictionary") private var learning = true
     @AppStorage("naturalDictionary") private var natural = false
-    @AppStorage("reviewDictionary") private var reviewLearning = false
-    @AppStorage("reviewNaturalDictionary") private var reviewNatural = false
 
-    func sidebar(detached: Bool = false) -> Binding<Bool> {
+    func sidebar() -> Binding<Bool> {
         switch mode {
-        case .learning: return detached ? $reviewLearning : $learning
-        case .natural: return detached ? $reviewNatural : $natural
+        case .learning: return $learning
+        case .natural: return $natural
         case .immersion: return .constant(false)
         }
     }
 
-    static func initialSidebar(detached: Bool = false) -> Bool {
+    static func initialSidebar() -> Bool {
         let preferences = UserDefaults.standard
         let mode = preferences.string(forKey: ReadingMode.preference).flatMap(ReadingMode.init) ?? .initial
-        let learning = preferences.object(forKey: detached ? "reviewDictionary" : "dictionary") as? Bool
-        let natural = preferences.bool(forKey: detached ? "reviewNaturalDictionary" : "naturalDictionary")
-        return mode.dictionaryVisible(learning: learning ?? !detached, natural: natural)
+        let learning = preferences.object(forKey: "dictionary") as? Bool
+        let natural = preferences.bool(forKey: "naturalDictionary")
+        return mode.dictionaryVisible(learning: learning ?? true, natural: natural)
     }
 }
 
@@ -53,7 +51,7 @@ struct ModeBar: View {
     }
 }
 
-/// Keep explanations tied to the displayed line, including after a history search.
+/// Keep explanations tied to the displayed caption.
 struct StudyNote: View {
     let caption: Caption
     let scale: Double

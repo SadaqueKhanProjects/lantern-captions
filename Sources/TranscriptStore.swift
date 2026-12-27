@@ -5,12 +5,14 @@ struct HistoryLine: Identifiable {
     let id: UUID
     let offset: Int
     let caption: Caption
+    let timestamp: Date
     let recorded: ContinuousClock.Instant
 
-    init(offset: Int, caption: Caption, recorded: ContinuousClock.Instant = .now) {
+    init(offset: Int = 0, caption: Caption, timestamp: Date = Date(), recorded: ContinuousClock.Instant = .now) {
         id = caption.id
         self.offset = max(0, offset)
         self.caption = caption
+        self.timestamp = timestamp
         self.recorded = recorded
     }
 
@@ -150,7 +152,9 @@ struct TranscriptStore {
             guard rows.popFirst()?.isEmpty == true else { throw invalid }
             let caption = Caption(english: String(english), chinese: String(chinese),
                                   pinyin: String(pinyin), lagMs: 0, literal: literal)
-            let line = HistoryLine(offset: h * 3600 + m * 60 + s, caption: caption)
+            let offset = h * 3600 + m * 60 + s
+            let line = HistoryLine(offset: offset, caption: caption,
+                                   timestamp: session.started.addingTimeInterval(Double(offset)))
             guard stamp == "[\(line.timecode)]", line.offset >= (lines.last?.offset ?? 0) else { throw invalid }
             lines.append(line)
         }
@@ -175,6 +179,7 @@ struct TranscriptStore {
     /// session must pass all validation before its original file can be removed.
     func migrateLegacy(now: Date, lifetime: TimeInterval)
         -> (sessions: [(id: UUID, started: Date, lines: [HistoryLine])], failed: Bool) {
+        let instant = ContinuousClock.now
         guard lifetime.isFinite, lifetime > 0, now.timeIntervalSince1970.isFinite,
               let scan = try? scan() else { return ([], true) }
         var failed = scan.failed
@@ -190,10 +195,11 @@ struct TranscriptStore {
                     continue
                 }
                 let recent = lines.compactMap { line -> HistoryLine? in
-                    let age = elapsed - Double(line.offset)
+                    let age = now.timeIntervalSince(line.timestamp)
                     guard age < lifetime, age >= -60 else { return nil }
                     // A small clock correction must never extend retention.
-                    return age < 0 ? HistoryLine(offset: Int(elapsed), caption: line.caption) : line
+                    return HistoryLine(offset: age < 0 ? Int(elapsed) : line.offset, caption: line.caption,
+                                       timestamp: min(line.timestamp, now), recorded: instant - .seconds(max(0, age)))
                 }
                 try removeVerified(item)
                 if !recent.isEmpty { sessions.append((item.id, item.started, recent)) }

@@ -17,12 +17,6 @@ protocol SpeechEngine: AnyObject {
 extension CaptionWorker: SpeechEngine {}
 extension SystemAudio: PlaybackSource {}
 
-struct RecentSession: Identifiable {
-    let id: UUID
-    let started: Date
-    var lines: [HistoryLine]
-}
-
 @MainActor
 final class Session: ObservableObject {
     enum Phase: String {
@@ -35,8 +29,7 @@ final class Session: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
-    @Published private var liveLines: [HistoryLine] = []
-    @Published private(set) var recent: [RecentSession] = []
+    @Published private(set) var lines: [HistoryLine] = []
     @Published private(set) var issue: String?
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
@@ -49,7 +42,6 @@ final class Session: ObservableObject {
     private let makeEngine: (@escaping (WorkerEvent) -> Void) -> SpeechEngine
     private let makeSource: () -> PlaybackSource
     private var started = Date()
-    private var startUptime = ProcessInfo.processInfo.systemUptime
     private var worker: SpeechEngine?
     private var capture: PlaybackSource?
     private var sessionID = UUID()
@@ -62,8 +54,6 @@ final class Session: ObservableObject {
     private var checkInTask: Task<Void, Never>?
 
     var active: Bool { worker != nil }
-    var latestID: UUID? { !active && sessionID == recent.first?.id ? sessionID : nil }
-    var lines: [HistoryLine] { latestID == nil ? liveLines : recent.first?.lines ?? [] }
     var current: Caption? { lines.last?.caption }
 
     init(store: TranscriptStore = TranscriptStore(), lifetime: TimeInterval = 24 * 60 * 60,
@@ -74,46 +64,31 @@ final class Session: ObservableObject {
         self.lifetime = .seconds(lifetime)
         self.makeEngine = makeEngine
         self.makeSource = makeSource
-        // Older versions wrote files. Import only unexpired lines and preserve
-        // their age when switching from a file timestamp to the session clock.
-        let now = Date()
-        let instant = ContinuousClock.now
-        let migrated = store.migrateLegacy(now: now, lifetime: lifetime)
+        // Legacy files can overlap. Merge by caption time, not by file order.
+        let migrated = store.migrateLegacy(now: Date(), lifetime: lifetime)
         migrationFailed = migrated.failed
-        recent = migrated.sessions.map { item in
-            let lines = item.lines.map { line in
-                let age = max(0, now.timeIntervalSince(item.started) - Double(line.offset))
-                return HistoryLine(offset: line.offset, caption: line.caption, recorded: instant - .seconds(age))
-            }
-            return RecentSession(id: item.id, started: item.started, lines: lines)
-        }
+        lines = migrated.sessions.flatMap(\.lines).sorted { $0.timestamp < $1.timestamp }
         expireHistory()
     }
 
     deinit { expiryTask?.cancel() }
 
     func delete(_ id: UUID) {
-        recent.removeAll { $0.id == id }
-        scheduleExpiry()
+        guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
+        lines.remove(at: index)
+        if index == 0 { scheduleExpiry() }
     }
 
     func clearHistory() {
         expiryTask?.cancel()
         expiryTask = nil
-        liveLines.removeAll()
-        recent.removeAll()
+        lines.removeAll()
     }
 
-    // One wake-up for the earliest caption, even with History closed or
-    // playback paused. A check-in never extends the life of earlier text.
+    // The oldest caption expires first, even when playback is paused.
     private func scheduleExpiry() {
         expiryTask?.cancel()
-        var oldest = liveLines.first?.recorded
-        for item in recent {
-            guard let first = item.lines.first else { continue }
-            oldest = min(oldest ?? first.recorded, first.recorded)
-        }
-        guard let oldest else { expiryTask = nil; return }
+        guard let oldest = lines.first?.recorded else { expiryTask = nil; return }
         let due = oldest + lifetime
         expiryTask = Task { [weak self] in
             try? await ContinuousClock().sleep(until: due)
@@ -123,15 +98,8 @@ final class Session: ObservableObject {
 
     func expireHistory() {
         let cutoff = ContinuousClock.now - lifetime
-        if let first = liveLines.first, first.recorded <= cutoff {
-            liveLines.removeAll { $0.recorded <= cutoff }
-        }
-        for index in recent.indices.reversed() {
-            if let first = recent[index].lines.first, first.recorded <= cutoff {
-                recent[index].lines.removeAll { $0.recorded <= cutoff }
-            }
-            if recent[index].lines.isEmpty { recent.remove(at: index) }
-        }
+        let expired = lines.prefix { $0.recorded <= cutoff }.count
+        if expired > 0 { lines.removeFirst(expired) }
         scheduleExpiry()
     }
 
@@ -178,10 +146,12 @@ final class Session: ObservableObject {
             let id = sessionID
             Task { await listen(to: source, worker: worker, id: id) }
         case .caption(let line):
-            let elapsed = ProcessInfo.processInfo.systemUptime - startUptime - Double(line.lagMs) / 1000
-            let offset = max(liveLines.last?.offset ?? 0, Int(elapsed))
-            liveLines.append(HistoryLine(offset: offset, caption: line))
-            if liveLines.count == 1 { scheduleExpiry() }
+            // Show when the phrase was spoken. Variable recognition latency
+            // must not move a caption behind an earlier one or before capture.
+            let spoken = Date().addingTimeInterval(-Double(max(0, line.lagMs)) / 1000)
+            let timestamp = max(started, lines.last?.timestamp ?? started, spoken)
+            lines.append(HistoryLine(caption: line, timestamp: timestamp))
+            if lines.count == 1 { scheduleExpiry() }
         case .finished:
             complete()
         case .error(let message):
@@ -228,7 +198,6 @@ final class Session: ObservableObject {
             })
             guard sessionID == id, phase == .requesting else { await source.stop(); return }
             started = Date()
-            startUptime = ProcessInfo.processInfo.systemUptime
             phase = .live
             scheduleCheckIn()
         } catch {
@@ -314,7 +283,7 @@ final class Session: ObservableObject {
         timeout = Task {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled, id == sessionID, phase == .finishing {
-                fail("The final phrase timed out. Earlier captions are still in History.")
+                fail("The final phrase timed out. Earlier captions are still in the feed.")
             }
         }
         Task {
@@ -334,10 +303,6 @@ final class Session: ObservableObject {
         if let source = capture { Task { await source.stop() } }
         capture = nil
         worker?.stop()
-        if !liveLines.isEmpty {
-            recent.insert(RecentSession(id: sessionID, started: started, lines: liveLines), at: 0)
-            liveLines = []
-        }
         worker = nil
         phase = .paused
         let completion = onStopped

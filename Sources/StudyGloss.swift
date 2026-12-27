@@ -17,6 +17,7 @@ enum StudyGloss {
         "应该": "should", "可以": "can / may", "能": "can / be able to", "需要": "to need", "一起": "together",
         "请": "please / to invite", "给": "to give / to", "等": "to wait / and so on", "让": "to let / make",
         "也": "also", "就": "then / just", "很": "very", "都": "all / both", "已经": "already",
+        "不用": "no need to", "不用谢": "you’re welcome", "不客气": "you’re welcome",
         "谢谢": "thank you", "你好": "hello", "再见": "goodbye", "对不起": "sorry", "没关系": "it’s OK",
         "个": "general counting word", "杯": "cup / a cup of", "元": "yuan (money)",
         "吗": "marks a yes-or-no question", "呢": "asks back or adds emphasis", "吧": "suggests or seeks agreement",

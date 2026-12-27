@@ -111,14 +111,13 @@ actor MandarinDictionary {
             let range = surface.startIndex..<surface.endIndex
             var boundaries = Set(tokenizer.tokens(for: range).flatMap { [$0.lowerBound, $0.upperBound] })
             boundaries.insert(range.upperBound)
-            // A contracted 儿 has no syllable of its own. Never split that word.
-            if surface.contains("儿") {
-                for found in Self.erhua.matches(in: surface, range: NSRange(range, in: surface)) {
-                    guard let word = Range(found.range, in: surface) else { continue }
-                    boundaries = boundaries.filter { !word.contains($0) }
-                    boundaries.insert(word.lowerBound)
-                    boundaries.insert(word.upperBound)
-                }
+            // Preserve contracted 儿 and fixed expressions such as 不用谢. Splitting
+            // 不用 into "not" and "use" is misleading when declining an offer.
+            for found in Self.expressions.matches(in: surface, range: NSRange(range, in: surface)) {
+                guard let word = Range(found.range, in: surface) else { continue }
+                boundaries = boundaries.filter { !word.contains($0) }
+                boundaries.insert(word.lowerBound)
+                boundaries.insert(word.upperBound)
             }
             var index = surface.startIndex
             // NaturalLanguage provides preferred boundaries. Keep skipped characters
@@ -161,6 +160,8 @@ actor MandarinDictionary {
     private static let split: Set<String> = ["我会", "你会", "他会", "她会", "这部", "那部", "这张", "那张"]
 
     private static let erhua = try! NSRegularExpression(pattern: "哪儿|这儿|那儿|一会儿")
+    private static let expressions = try! NSRegularExpression(
+        pattern: erhua.pattern + "|不用谢|不客气|不用|好久不见|没关系|早上好")
 
     private static func syllableCount(_ word: String) -> Int {
         // Match the worker's contractions, e.g. 哪儿 = nǎr but 女儿 = nǚ ér.

@@ -27,12 +27,18 @@ enum SystemAudioTests {
 
         // Verify the other channel remains audible, and resampling doesn't
         // repeatedly drop filter priming frames over a full second of audio.
-        let stereo = try sample(rate: 48_000, values: [0, 0.5])
-        var speech = Data()
-        for _ in 0..<100 { speech.append(try converter.convert(stereo)) }
-        precondition((31_800...32_000).contains(speech.count))
-        let amplitude = speech.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4_000, as: Int16.self) }
-        precondition(amplitude > 4_000, "Right channel was lost")
+        for rate in [48_000.0, 44_100.0] {
+            let stereo = try sample(rate: rate, values: [0, 0.5])
+            var speech = Data()
+            for _ in 0..<100 {
+                let block = try converter.convert(stereo)
+                precondition(!block.isEmpty, "Resampler stalled at \(rate) Hz")
+                speech.append(block)
+            }
+            precondition((31_800...32_000).contains(speech.count))
+            let amplitude = speech.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4_000, as: Int16.self) }
+            precondition(amplitude > 4_000, "Right channel was lost")
+        }
         let silent = try converter.convert(sample(rate: 16_000, values: [0]))
         precondition(silent == Data(count: 320))
         print("System audio conversion passed")

@@ -104,6 +104,7 @@ final class PCMConverter {
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                        channels: 1, interleaved: true)!
     private var converter: AVAudioConverter?
+    private var resetForEachBuffer = false
 
     func convert(_ sample: CMSampleBuffer) throws -> Data {
         guard let description = sample.formatDescription,
@@ -118,22 +119,37 @@ final class PCMConverter {
         if converter?.inputFormat != format {
             converter = AVAudioConverter(from: format, to: target)
             converter?.downmix = true
+            resetForEachBuffer = false
         }
         let capacity = AVAudioFrameCount(ceil(Double(sample.numSamples) * target.sampleRate / format.sampleRate)) + 64
         guard let converter, let result = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
         else { throw CaptureError.format }
-        var supplied = false
-        var error: NSError?
-        let status = converter.convert(to: result, error: &error) { _, state in
-            if supplied {
-                state.pointee = .noDataNow
-                return nil
+        if resetForEachBuffer { converter.reset() }
+        func fill() throws -> AVAudioConverterOutputStatus {
+            var supplied = false
+            var error: NSError?
+            let status = converter.convert(to: result, error: &error) { _, state in
+                if supplied {
+                    state.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                state.pointee = .haveData
+                return input
             }
-            supplied = true
-            state.pointee = .haveData
-            return input
+            if let error { throw error }
+            return status
         }
-        if let error { throw error }
+        var status = try fill()
+        // Some x86_64 resamplers stall after the first buffer. Retry the same
+        // complete block and reset subsequent ones only on the affected stream.
+        if !resetForEachBuffer, result.frameLength == 0, status == .inputRanDry,
+           format.sampleRate != target.sampleRate, sample.numSamples >= 128 {
+            resetForEachBuffer = true
+            converter.primeMethod = .none
+            converter.reset()
+            status = try fill()
+        }
         guard status != .error, let samples = result.int16ChannelData else { throw CaptureError.format }
         return Data(bytes: samples[0], count: Int(result.frameLength) * MemoryLayout<Int16>.size)
     }

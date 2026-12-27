@@ -88,6 +88,7 @@ class BilingualTests(unittest.TestCase):
                 caption = model.caption(None, continuous=True, can_refine=lambda: True)
                 self.assertEqual(caption["english"], text)
                 self.assertEqual(caption["chinese"], "外面雨下得很大。")
+                self.assertEqual(caption["pinyin"], "Wài miàn yǔ xià de hěn dà。")
                 self.assertEqual(caption["literal"], "It's raining hard outside.")
         model.translator.translate_batch.assert_not_called()
 

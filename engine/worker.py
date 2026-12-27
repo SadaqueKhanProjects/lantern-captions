@@ -60,7 +60,7 @@ def to_pinyin(chinese):
         index = len(lazy_pinyin(chinese[:match.end()])) - 1
         if 0 <= index < len(syllables) and syllables[index] == "dé":
             syllables[index] = "děi"
-    for match in re.finditer(r"[贵跑做讲说唱学写听吃忙累]得(?=太|很|好|快|慢|真|要命|不错|清楚)", chinese):
+    for match in re.finditer(r"[贵跑做讲说唱学写听吃忙累下]得(?=太|很|好|快|慢|真|要命|不错|清楚)", chinese):
         index = len(lazy_pinyin(chinese[:match.end()])) - 1
         if 0 <= index < len(syllables) and syllables[index] == "dé":
             syllables[index] = "de"

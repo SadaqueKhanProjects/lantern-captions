@@ -32,6 +32,7 @@ struct SavedSession: Identifiable, Equatable {
 struct TranscriptStore {
     let directory: URL
     private static let header = Data("Lantern captions\n\n".utf8)
+    private static let literalPrefix = "Literal: "
 
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Lantern/Sessions", isDirectory: true)) {
@@ -111,7 +112,11 @@ struct TranscriptStore {
         var data = Self.header
         for line in lines {
             data.append(contentsOf: "[\(line.timecode)]\n".utf8)
-            for field in [line.caption.pinyin, line.caption.chinese, line.caption.english] {
+            var fields = [line.caption.pinyin, line.caption.chinese, line.caption.english]
+            if let literal = line.caption.literal, !literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                fields.append(Self.literalPrefix + literal)
+            }
+            for field in fields {
                 let text = field.components(separatedBy: .newlines).joined(separator: " ")
                 guard !text.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 data.append(contentsOf: text.utf8)
@@ -138,21 +143,34 @@ struct TranscriptStore {
         let file = try checkedFile(session, in: folder)
         let invalid = CocoaError(.fileReadCorruptFile)
         guard let data = try file.readToEnd(), let body = String(data: data, encoding: .utf8) else { throw invalid }
-        let rows = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard rows.count >= 6, rows.count % 5 == 1, rows.last?.isEmpty == true else { throw invalid }
-        return try stride(from: 0, to: rows.count - 1, by: 5).map { i in
-            let clock = rows[i].dropFirst().dropLast().split(separator: ":")
+        // Each block keeps its three original lines, optionally followed by a
+        // labelled explanation. The empty separator is required in both cases.
+        var rows = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)[...]
+        guard rows.count >= 6, rows.removeLast().isEmpty else { throw invalid }
+        var lines: [HistoryLine] = []
+        while !rows.isEmpty {
+            guard let stamp = rows.popFirst(), let pinyin = rows.popFirst(), !pinyin.isEmpty,
+                  let chinese = rows.popFirst(), !chinese.isEmpty,
+                  let english = rows.popFirst(), !english.isEmpty else { throw invalid }
+            let clock = stamp.dropFirst().dropLast().split(separator: ":")
             guard clock.count == 3, let h = Int(clock[0]), (0..<(Int.max / 3600)).contains(h),
-                  let m = Int(clock[1]), (0..<60).contains(m), let s = Int(clock[2]), (0..<60).contains(s),
-                  !rows[i+1].isEmpty, !rows[i+2].isEmpty, !rows[i+3].isEmpty, rows[i+4].isEmpty else {
+                  let m = Int(clock[1]), (0..<60).contains(m), let s = Int(clock[2]), (0..<60).contains(s) else {
                 throw invalid
             }
-            let caption = Caption(english: String(rows[i+3]), chinese: String(rows[i+2]),
-                                  pinyin: String(rows[i+1]), lagMs: 0)
+            var literal: String?
+            if let extra = rows.first, extra.hasPrefix(Self.literalPrefix) {
+                let text = String(rows.removeFirst().dropFirst(Self.literalPrefix.count))
+                guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { throw invalid }
+                literal = text
+            }
+            guard rows.popFirst()?.isEmpty == true else { throw invalid }
+            let caption = Caption(english: String(english), chinese: String(chinese),
+                                  pinyin: String(pinyin), lagMs: 0, literal: literal)
             let line = HistoryLine(offset: h * 3600 + m * 60 + s, caption: caption)
-            guard rows[i] == "[\(line.timecode)]" else { throw invalid }
-            return line
+            guard stamp == "[\(line.timecode)]" else { throw invalid }
+            lines.append(line)
         }
+        return lines
     }
 
     func delete(_ session: SavedSession) throws {
@@ -165,8 +183,8 @@ struct TranscriptStore {
 
 extension HistoryLine {
     func matches(_ term: String) -> Bool {
-        [caption.english, caption.chinese, caption.pinyin].contains {
-            $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        [caption.english, caption.chinese, caption.pinyin, caption.literal].contains {
+            $0?.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
     }
 }

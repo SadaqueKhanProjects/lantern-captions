@@ -169,6 +169,7 @@ struct CaptionView: View {
     }
 
     private var statusDetail: String {
+        if session.stoppedForInactivity { return "No check-in response" }
         if let saved = session.lastSaved {
             return ByteCountFormatter.string(fromByteCount: Int64(saved.bytes), countStyle: .file) + " · Text file"
         }
@@ -230,6 +231,8 @@ struct CaptionView: View {
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
             Toggle("Save sessions on this Mac", isOn: $session.autosave)
+            Text("Every hour, confirm within 60 seconds to keep listening.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Stop or quit to save a text file. Lantern hears all Mac playback, including other apps.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

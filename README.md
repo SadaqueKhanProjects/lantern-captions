@@ -2,15 +2,15 @@
 
 Watch an English video with **tone-marked pinyin**, Simplified Chinese and the original English in a floating Mac window. Lantern listens to system playback, so you can use a browser, a local player or headphones without installing a Chrome extension or changing the audio output.
 
-<img src="docs/lantern.png" width="652" alt="Dictionary beside the preview showing Wǒ men jīn tiān qù nǎ lǐ, 我们今天去哪里 and Where are we going today?">
+<img src="docs/lantern.png" width="652" alt="Learning mode with pinyin, 我快迟到了, the original English, its literal meaning and four dictionary entries">
 
 ## Download for Intel Macs
 
-[Download Lantern 1.3 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.3.0/Lantern-1.3-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.3.0)
+[Download Lantern 1.4 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.4.0/Lantern-1.4-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.4.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. Saved sessions from versions 1.1 and 1.2 still work.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. Saved sessions from versions 1.1 through 1.3 still work.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -30,20 +30,36 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 | Current | Read the newest caption while the video plays. |
 | History | Scroll through this session or open an earlier one. Listening continues while you read. |
 | Overlapping windows | Pop out History and return the main panel to Current. Closing the second window leaves listening running. |
-| Copy | Copy a caption’s pinyin, Chinese and English together to the system clipboard. |
+| Copy | Copy pinyin, Chinese and English. Learning includes a literal explanation when available. Immersion omits English until you reveal it. |
 
 The panel resizes from its edges. Long phrases shrink to fit, then scroll if necessary. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
 
+## Choose how to study
+
+Every mode uses the same conversational Mandarin. Choose a mode below **Current** and **History**. Both windows follow your choice, and Lantern remembers it next time.
+
+| Mode | What you see |
+| --- | --- |
+| **Learning** (default) | Pinyin, characters, the English dialogue, a study note and the dictionary. |
+| **Natural** | A compact caption with pinyin, characters and the original English. You can open the dictionary separately. |
+| **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. History search uses only Chinese and pinyin. |
+
+<img src="docs/immersion.png" width="422" alt="Immersion mode showing 我快迟到了 with pinyin and a Show English button">
+
+Try the preview in **Learning**. “I'm running late” becomes **我快迟到了。** The **Literal meaning** is “I'm about to be late.” Click the arrows beside the label to see **Word order** instead, with a dot between each word and brackets for grammar notes. Here you’ll see **I · about to · be late · [change]**.
+
+Lantern has full English explanations for a selection of common expressions. For other lines, it shows a word-by-word reading from the offline dictionary when available. This can also help with older transcripts. New versions open older sessions without rewriting the original translations. If you previously hid English or the sidebar, use the sliders or sidebar button to bring them back.
+
 ## Understand each word
 
-The left-hand **Dictionary** follows the current caption. Read from top to bottom in Mandarin word order. For example, 我们今天去哪里？ means “Where are we going today?”
+The left-hand **Dictionary** follows the current caption. Read from top to bottom in Mandarin word order.
 
 | Chinese | Pinyin | English |
 | --- | --- | --- |
-| 我们 | wǒ men | we / us |
-| 今天 | jīn tiān | today |
-| 去 | qù | to go |
-| 哪里 | nǎ lǐ | where |
+| 我 | wǒ | I |
+| 快 | kuài | soon / about to |
+| 迟到 | chí dào | to be late |
+| 了 | le | marks a change of situation |
 
 Click a word to highlight its characters and pinyin in the sentence. An arrow indicates additional meanings. Click again to clear the highlight. Scroll the sidebar for longer captions. Use the sidebar icon to hide or restore the dictionary.
 
@@ -53,7 +69,7 @@ The dictionary groups Chinese characters into words and includes simple explanat
 
 ## Review and delete sessions
 
-<img src="docs/history.png" width="640" alt="Detached History window with four timestamped phrases in pinyin, Chinese and English">
+<img src="docs/history.png" width="640" alt="History with a selected caption, word meanings and English explanations">
 
 <img src="docs/sessions.png" width="640" alt="List of dated sessions with individual file sizes, total storage, Finder and trash controls">
 
@@ -86,7 +102,7 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 - ScreenCaptureKit supplies the Mac audio mix, including speech from other apps. Lantern registers only an audio output. It does not request microphone input, read screen images or change system volume.
 - Listening uses local models and private process pipes. No account, API key, remote transcription service or local network server is needed.
 - Audio stays in memory. Each nonempty session saves one plain UTF-8 text file under `~/Library/Application Support/Lantern/Sessions`. This is on by default. Turn off **Save sessions on this Mac** before ending a session to keep that session in memory only. The preference applies to future sessions until you change it.
-- Files contain the pinyin, Chinese and English lines, even if some are hidden on screen. Timestamps are approximate elapsed time since listening began. No audio is saved. Files stay on this Mac until deleted. An unexpected force quit can lose the active session.
+- Files contain pinyin, Chinese, English and any literal explanations, including in Immersion. Read sessions with literal explanations in Lantern 1.4 or later. Word order is computed when you read a caption. Timestamps are approximate elapsed time since listening began. No audio is saved. Files stay on this Mac until deleted. An unexpected force quit can lose the active session.
 - Lantern also remembers window and reading preferences. Text you explicitly copy goes to the system clipboard.
 - Protected players may block capture. If only one player stays silent, try an ordinary local video to check the system audio permission.
 
@@ -94,16 +110,18 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 3.6 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
 
-Version 1.3 checks up to three possible English readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
+Lantern checks up to three possible English readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
 The previous line is held in memory for this check. A pause of two seconds or more, skipped speech or a new listening session breaks the connection. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
+
+Lantern recognises some idioms, slang and short replies. “It's a piece of cake” can become **这太简单了！** when something is easy, or **这是一块蛋糕。** in a conversation about dessert. A setback such as missing the last train can make “Oh, great” come out as **这下可好了！** Lantern uses the words and recent context for these cues. It cannot reliably recognise sarcasm from a voice alone.
 
 Fast dialogue, accents, overlapping voices and background music can cause omissions or incorrect words. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the translated Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
 
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper base.en, CTranslate2 with Argos English to Chinese, and pypinyin. The model receives individual sentences and a small set of isolated greetings has fixed translations.
+2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper base.en, CTranslate2 with Argos English to Chinese, and pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and history. [TranscriptStore.swift](Sources/TranscriptStore.swift) writes text files. [CaptionView.swift](Sources/CaptionView.swift) and [HistoryView.swift](Sources/HistoryView.swift) share the caption layout.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
@@ -131,7 +149,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.3-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.4-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

@@ -92,11 +92,19 @@ actor MandarinDictionary {
 
         // If old or edited text has inconsistent spacing, use dictionary readings
         // rather than shifting every subsequent word by one syllable.
-        let count = pieces.reduce(0) { n, piece in
-            let surface = (text as NSString).substring(with: piece.range)
-            return n + (piece.range(at: 1).location == NSNotFound ? 1 : Self.syllableCount(surface))
+        func count(using contractions: NSRegularExpression) -> Int {
+            pieces.reduce(0) { n, piece in
+                let surface = (text as NSString).substring(with: piece.range)
+                return n + (piece.range(at: 1).location == NSNotFound ? 1 : Self.syllableCount(surface, contractions))
+            }
         }
-        let aligned = count == syllables.count
+        // Older saved sessions still say shì er and diǎn er as two syllables.
+        var contractions = Self.erhua
+        var aligned = count(using: contractions) == syllables.count
+        if !aligned && (text.contains("事儿") || text.contains("点儿")) {
+            contractions = Self.legacyErhua
+            aligned = count(using: contractions) == syllables.count
+        }
         for piece in pieces {
             try Task.checkCancellation()
             let surface = (text as NSString).substring(with: piece.range)
@@ -108,6 +116,7 @@ actor MandarinDictionary {
                 continue
             }
             tokenizer.string = surface
+            let startOfRun = result.count
             let range = surface.startIndex..<surface.endIndex
             var boundaries = Set(tokenizer.tokens(for: range).flatMap { [$0.lowerBound, $0.upperBound] })
             boundaries.insert(range.upperBound)
@@ -135,14 +144,16 @@ actor MandarinDictionary {
                         next = surface.index(before: next)
                     }
                     let word = String(surface[index..<next])
-                    let length = Self.syllableCount(word)
+                    let length = Self.syllableCount(word, contractions)
                     var span: NSRange?
                     if aligned && offset + length <= syllables.count {
                         span = NSUnionRange(syllables[offset].range, syllables[offset + length - 1].range)
                     }
                     let displayed = span.map { pinyin.substring(with: $0).lowercased() }
                     let reading = displayed ?? rows.first?.reading ?? ""
-                    let meanings = Self.meanings(word, reading: reading, rows: rows, sentence: sentence)
+                    let explanation = StudyGloss.explain(word, reading: reading, sentence: sentence,
+                                                         before: result[startOfRun...], after: surface[next...])
+                    let meanings = Self.meanings(reading: reading, rows: rows, sentence: sentence, explanation: explanation)
                     let relative = NSRange(index..<next, in: surface)
                     let range = NSRange(location: piece.range.location + relative.location, length: relative.length)
                     result.append(CaptionWord(characters: word, pinyin: reading, meanings: meanings,
@@ -159,17 +170,18 @@ actor MandarinDictionary {
     // and measure word, or pronoun and modal, have separate roles.
     private static let split: Set<String> = ["我会", "你会", "他会", "她会", "这部", "那部", "这张", "那张"]
 
-    private static let erhua = try! NSRegularExpression(pattern: "哪儿|这儿|那儿|一会儿")
+    private static let legacyErhua = try! NSRegularExpression(pattern: "哪儿|这儿|那儿|一会儿")
+    private static let erhua = try! NSRegularExpression(pattern: legacyErhua.pattern + "|事儿|点儿")
     private static let expressions = try! NSRegularExpression(
-        pattern: erhua.pattern + "|不用谢|不客气|不用|好久不见|没关系|早上好")
+        pattern: "没事儿|(?:有一?|一|差|快|早)点儿|" + erhua.pattern + "|不用谢|不客气|不用|好久不见|没关系|早上好")
 
-    private static func syllableCount(_ word: String) -> Int {
+    private static func syllableCount(_ word: String, _ contractions: NSRegularExpression) -> Int {
         // Match the worker's contractions, e.g. 哪儿 = nǎr but 女儿 = nǚ ér.
         guard word.contains("儿") else { return word.count }
-        return word.count - erhua.numberOfMatches(in: word, range: NSRange(word.startIndex..., in: word))
+        return word.count - contractions.numberOfMatches(in: word, range: NSRange(word.startIndex..., in: word))
     }
 
-    private static func meanings(_ word: String, reading: String, rows: [Entry], sentence: String) -> [String] {
+    private static func meanings(reading: String, rows: [Entry], sentence: String, explanation: String?) -> [String] {
         let exact = rows.filter { $0.reading == reading }
         let similar = rows.filter { $0.reading.compare(reading, options: [.diacriticInsensitive, .caseInsensitive]) == .orderedSame }
         let matches = !exact.isEmpty ? exact : !similar.isEmpty ? similar : rows
@@ -180,7 +192,7 @@ actor MandarinDictionary {
             let base = phrase.hasPrefix("to ") ? String(phrase.dropFirst(3)) : phrase
             return base.count >= 3 && base.count <= 32 && sentence.contains(" \(base) ")
         }
-        let first = StudyGloss.explain(word, reading: reading, sentence: sentence) ?? echoed
+        let first = explanation ?? echoed
         var seen = Set(first?.lowercased().components(separatedBy: " / ") ?? [])
         return [first].compactMap { $0 } + senses.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }

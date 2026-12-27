@@ -9,10 +9,48 @@ enum TranscriptStoreTests {
         } catch { }
     }
 
+    static func checkLiteralExplanations(in folder: URL) throws {
+        let store = TranscriptStore(directory: folder)
+        let json = #"{"type":"caption","english":"I'm running late.","chinese":"我要迟到了。","pinyin":"Wǒ yào chí dào le.","lagMs":32"#
+        func decode(_ suffix: String) throws -> Caption {
+            let event = try JSONDecoder().decode(WorkerEvent.self, from: Data((json + suffix + "}").utf8))
+            guard case .caption(let caption) = event else { preconditionFailure("Expected caption") }
+            return caption
+        }
+        let old = try decode("")
+        let absent = try decode(#","literal":null"#)
+        let explained = try decode(#","literal":"I'm about to be late.""#)
+        precondition(old.literal == nil && absent.literal == nil && explained.literal == "I'm about to be late.")
+        let multiline = Caption(english: "Literal: a quote.", chinese: "引文", pinyin: "Yǐn wén", lagMs: 0,
+                                literal: "Quoted\n[00:00:00]\u{2028}文字")
+        let lines = [old, explained, absent, multiline].enumerated().map {
+            HistoryLine(offset: $0.offset, caption: $0.element)
+        }
+        let saved = try store.save(id: UUID(), started: Date(), lines: lines)!
+        let raw = try String(contentsOf: saved.url, encoding: .utf8)
+        precondition(raw.contains("I'm running late.\nLiteral: I'm about to be late.\n\n[00:00:02]"))
+        let restored = try store.read(saved)
+        precondition(restored.map(\.caption.literal) == [nil, explained.literal, nil, "Quoted [00:00:00] 文字"])
+        precondition(restored[3].caption.english == "Literal: a quote.")
+        precondition(restored.filter { $0.matches("ABOUT TO") }.map(\.offset) == [1])
+        try store.delete(saved)
+        let empty = try store.list()
+        precondition(empty.isEmpty)
+
+        let prefix = "Lantern captions\n\n[00:00:00]\nNǐ hǎo!\n你好！\nHello!\n"
+        for extra in ["Unexpected\n\n", "Literal:  \n\n", "Literal: One\nLiteral: Two\n\n", "Literal: No separator\n"] {
+            try (prefix + extra).write(to: saved.url, atomically: true, encoding: .utf8)
+            let items = try store.list()
+            precondition(items.count == 1)
+            expectFailure { _ = try store.read(items[0]) }
+        }
+    }
+
     static func main() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? manager.removeItem(at: root) }
+        try checkLiteralExplanations(in: root.appendingPathComponent("Explanations"))
         let folder = root.appendingPathComponent("Saved sessions", isDirectory: true)
         let store = TranscriptStore(directory: folder)
         let other = TranscriptStore(directory: root.appendingPathComponent("Other"))
@@ -70,6 +108,7 @@ enum TranscriptStoreTests {
         expectFailure { _ = try TranscriptStore(directory: link).save(id: UUID(), started: started, lines: lines) }
 
         let oldText = try String(contentsOf: second.url, encoding: .utf8)
+        precondition(oldText == "Lantern captions\n\n[00:00:00]\nWǒ men jīn tiān qù nǎr?\n我们今天去哪儿？\nWhere are we going today? #0\n\n")
         let replacement = oldText.replacingOccurrences(of: "#0", with: "#1")
         try replacement.write(to: second.url, atomically: true, encoding: .utf8)
         expectFailure { _ = try store.read(second) }
@@ -97,6 +136,6 @@ enum TranscriptStoreTests {
         }
         let contents = try manager.contentsOfDirectory(atPath: folder.path)
         precondition(!contents.contains { $0.hasSuffix(".tmp") })
-        print("Transcript store passed 1,200-line round trip, permissions, ordering, collisions, isolation, deletion, invalid files and symlinks")
+        print("Transcript store passed 1,200-line round trip, optional explanations, search, permissions, ordering, collisions, isolation, deletion, invalid files and symlinks")
     }
 }

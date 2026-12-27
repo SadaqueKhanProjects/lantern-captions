@@ -8,7 +8,7 @@ home=$(sed -n 's/^home = //p' .venv/pyvenv.cfg)
 version=$(.venv/bin/python -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
 test -x "$home/$version"
 printf '%s\n' "$home/$version" > "$resources/python-path"
-cp engine/worker.py "$resources/"
+cp engine/worker.py engine/conversation.py "$resources/"
 .venv/bin/python scripts/dictionary.py "$resources/Dictionary.sqlite3"
 mkdir -p "$resources/Notices"
 cp Resources/Notices/CC-CEDICT.txt "$resources/Notices/"

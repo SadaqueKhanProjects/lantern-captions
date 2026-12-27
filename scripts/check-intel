@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Check the native dependencies and portability of the Intel app, including after extraction."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+app = Path(sys.argv[1]).resolve(strict=True)
+resources = app / "Contents/Resources"
+python = resources / "runtime/bin/python3.11"
+for file in (app / "Contents/MacOS/Lantern", python):
+    if not file.is_file() or not file.stat().st_mode & 0o111:
+        sys.exit(f"Missing executable {file}")
+
+native = [app / "Contents/MacOS/Lantern", python]
+for path in resources.rglob("*"):
+    if path.is_symlink() and not path.resolve(strict=True).is_relative_to(app):
+        sys.exit(f"External symlink: {path}")
+    if path.name in {"__pycache__", ".DS_Store", "python-path", ".env"}:
+        sys.exit(f"Unwanted file: {path}")
+    if path.suffix in {".so", ".dylib"}:
+        native.append(path)
+
+# Inspect all load commands in one invocation. Require system or bundled libraries.
+listing = subprocess.check_output(["otool", "-arch", "x86_64", "-l", *native], text=True)
+checked = set()
+for section in re.split(r"(?=^/.*:$)", listing, flags=re.MULTILINE):
+    if not section.strip():
+        continue
+    path = Path(section.splitlines()[0].split(" (architecture")[0].rstrip(":"))
+    for command in section.split("Load command "):
+        if re.search(r"cmd LC_(?:BUILD_VERSION|VERSION_MIN_MACOSX)\s", command):
+            version = re.search(r"\b(?:minos|version) ([.\d]+)", command)[1]
+            if tuple(map(int, version.split(".")[:2])) > (14, 0):
+                sys.exit(f"{path} requires macOS {version}")
+            checked.add(path)
+        if re.search(r"cmd LC_(?:LOAD|LOAD_WEAK|REEXPORT)_DYLIB\s", command):
+            library = re.search(r"\bname (.*?) \(offset", command)[1]
+            if library.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            if library.startswith("@loader_path/"):
+                target = (path.parent / library.removeprefix("@loader_path/")).resolve()
+                if target.is_relative_to(app) and target.is_file():
+                    continue
+            sys.exit(f"Unexpected dependency in {path}: {library}")
+if set(native) != checked:
+    sys.exit(f"Missing Intel slice or OS metadata: {set(native) - checked}")
+print(f"Verified {len(checked)} Intel binaries and their dependencies")

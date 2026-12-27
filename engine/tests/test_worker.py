@@ -2,10 +2,12 @@ import os
 import queue
 import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 
-from engine.worker import BATCH, FRAME, Segmenter, feed, join_tokens, pcm_blocks, phrases, to_pinyin
+from engine.worker import BATCH, FRAME, Segmenter, feed, join_tokens, pcm_blocks, phrases, to_pinyin, translate
 
 
 class RenderingTests(unittest.TestCase):
@@ -21,6 +23,23 @@ class RenderingTests(unittest.TestCase):
 
     def test_contextual_pronunciation(self):
         self.assertEqual(to_pinyin("银行，音乐！"), "Yín háng， yīn yuè！")
+
+
+    def test_erhua_does_not_change_daughter(self):
+        self.assertEqual(to_pinyin("女儿去哪儿？"), "Nǚ ér qù nǎr？")
+        self.assertEqual(to_pinyin("这儿那儿"), "Zhèr nàr")
+        self.assertEqual(to_pinyin("一会儿"), "Yī huìr")
+
+    def test_one_translation_input_per_sentence(self):
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = lambda text, out_type: [text]
+        translator = Mock()
+        translator.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["早安，你好吗？"]]),
+            SimpleNamespace(hypotheses=[["李先生到了。"]]),
+        ]
+        self.assertEqual(translate("Good morning! Mr. Li is here.", tokenizer, translator), "早上好！李先生到了。")
+        self.assertEqual(translator.translate_batch.call_args.args[0], [["Good morning!"], ["Mr. Li is here."]])
 
 
 class StreamTests(unittest.TestCase):

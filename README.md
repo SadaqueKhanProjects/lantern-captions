@@ -96,7 +96,7 @@ Lantern waits for a short pause. During continuous speech it looks for a quieter
 
 Version 1.3 checks up to three possible English readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
-The previous line is held in memory for this check. A pause of two seconds or more, skipped speech or a new listening session breaks the connection. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra work to catch up. This is automatic and requires no new permissions.
+The previous line is held in memory for this check. A pause of two seconds or more, skipped speech or a new listening session breaks the connection. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
 
 Fast dialogue, accents, overlapping voices and background music can cause omissions or incorrect words. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the translated Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
 

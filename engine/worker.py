@@ -33,6 +33,7 @@ from pypinyin import Style, lazy_pinyin
 RATE = 16000
 FRAME = 512  # Silero evaluates 32 ms per frame
 BATCH = 4 * FRAME
+REFINE_LAG = 1.4
 MAX_LAG = 2.5
 CONTEXT_GAP = 2.0
 
@@ -350,6 +351,36 @@ def feed(source, pending, eof):
         pending.put(None)
 
 
+def live_phrases(pending, eof):
+    """Combine adjacent queued speech under load without waiting for more audio."""
+    buffered = None
+    while True:
+        item = buffered if buffered is not None else pending.get()
+        buffered = None
+        if item is None:
+            return
+        if isinstance(item, Exception):
+            raise item
+        first, phrase = item
+        last = first
+        now = monotonic()
+        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5 and not pending.empty():
+            # This is the queue's only consumer. Never wait to fill a batch.
+            buffered = pending.get_nowait()
+            if buffered is None:
+                yield first, last, phrase, now
+                return
+            if not isinstance(buffered, Exception):
+                index, following = buffered
+                if (index == first + 1 and following.started - phrase.ended < 0.8
+                        and len(phrase.samples) + len(following.samples) <= RATE * 4.5):
+                    samples = np.concatenate((phrase.samples, following.samples))
+                    phrase = Phrase(samples, phrase.started, following.ended)
+                    last = index
+                    buffered = None
+        yield first, last, phrase, now
+
+
 def run(models, fd):
     pending = queue.Queue(maxsize=2)
     eof = threading.Event()
@@ -359,13 +390,9 @@ def run(models, fd):
     last_warning = -float("inf")
     expected = 0
     previous_end = None
-    while (item := pending.get()) is not None:
-        if isinstance(item, Exception):
-            raise item
-        index, phrase = item
+    for index, last, phrase, now in live_phrases(pending, eof):
         dropped = index != expected
-        expected = index + 1
-        now = monotonic()
+        expected = last + 1
         stale = now - phrase.ended > MAX_LAG and not eof.is_set()
         if (dropped or stale) and now - last_warning > 5:
             emit("warning", message="Skipped older audio to catch up with playback.")
@@ -376,7 +403,8 @@ def run(models, fd):
 
         def can_refine():
             # Reserve time for translation. Stop and backlog use the fastest path.
-            return not eof.is_set() and pending.empty() and monotonic() - phrase.ended < 1.4
+            return (index == last and not eof.is_set() and pending.empty()
+                    and monotonic() - phrase.ended < REFINE_LAG)
 
         continuous = not dropped and previous_end is not None and phrase.started - previous_end < CONTEXT_GAP
         caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine)

@@ -9,7 +9,7 @@ import numpy as np
 
 from engine.worker import (
     BATCH, FRAME, RATE, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, join_tokens, pcm_blocks, phrases, run, to_pinyin, translate,
+    feed, join_tokens, live_phrases, pcm_blocks, phrases, run, to_pinyin, translate,
 )
 
 
@@ -242,6 +242,7 @@ class StreamTests(unittest.TestCase):
         models = Mock()
         models.caption.side_effect = [{"english": "Line"}] * 4 + [None, {"english": "End"}]
         pending = Mock()
+        pending.empty.return_value = True
         # Same clock as live playback, with item 2 lost and item 5 too late.
         items = [(i, Phrase(np.ones(RATE), end - 1, end))
                  for i, end in [(0, 1), (1, 2), (3, 3), (4, 10), (5, 11), (6, 14), (7, 15)]]
@@ -253,6 +254,26 @@ class StreamTests(unittest.TestCase):
         self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
+
+    def test_combine_two_waiting_neighbours_in_order_when_behind(self):
+        pending = queue.Queue()
+        pending.put((3, Phrase(np.ones(RATE), 1.0, 2.0)))
+        pending.put((4, Phrase(np.zeros(RATE), 2.25, 3.25)))
+        pending.put(None)
+        with patch("engine.worker.monotonic", return_value=4.0):
+            [(first, last, phrase, now)] = list(live_phrases(pending, threading.Event()))
+        self.assertEqual((first, last, phrase.started, phrase.ended, now), (3, 4, 1.0, 3.25, 4.0))
+        np.testing.assert_array_equal(phrase.samples, np.r_[np.ones(RATE), np.zeros(RATE)])
+
+    def test_never_group_across_drops_pauses_long_clips_or_on_time_playback(self):
+        for index, start, duration, now in [(3, 2.1, 1, 4), (2, 3.5, 1, 5), (2, 2.1, 3, 5.5), (2, 2.1, 1, 3.2)]:
+            pending = queue.Queue()
+            pending.put((1, Phrase(np.ones(RATE * 2), 0, 2)))
+            pending.put((index, Phrase(np.ones(RATE * duration), start, start + duration)))
+            pending.put(None)
+            with patch("engine.worker.monotonic", return_value=now):
+                results = list(live_phrases(pending, threading.Event()))
+            self.assertEqual([(first, last) for first, last, _, _ in results], [(1, 1), (index, index)])
 
 
 if __name__ == "__main__":

@@ -117,14 +117,14 @@ class Segmenter:
         # Preserve context across short hesitations. After ~1.4s, take even
         # a short breath as a cue to deliver the caption.
         trailing = n - 1 - voiced[-1]
-        if trailing >= (10 if n < 44 else 5):
+        if trailing >= (10 if n < 44 else 7):
             return self.cut(n - 3)
 
-        if n >= 112:
+        if n >= 136:
             # Continuous speech: favor a soft word boundary within the last
-            # second. Carry every sample after the cut into the next phrase.
+            # 1.35 seconds. Carry every sample after the cut into the next phrase.
             energy = [np.dot(x, x) for x, _, _ in self.frames]
-            split = min(range(80, n), key=lambda i: energy[i - 1] + energy[i])
+            split = min(range(94, n), key=lambda i: energy[i - 1] + energy[i])
             return self.cut(split)
         return None
 
@@ -163,6 +163,14 @@ def pcm_blocks(fd, eof):
             pending.clear()
 
 
+def lift_quiet_speech(audio):
+    """Add bounded headroom to quiet dialogue without amplifying digital silence."""
+    peak = float(np.max(np.abs(audio)))
+    if 0.002 <= peak < 0.35:
+        return audio * min(12.0, 0.35 / peak)
+    return audio
+
+
 def phrases(blocks, vad):
     segmenter = Segmenter()
     history = np.empty(0, dtype=np.float32)
@@ -174,7 +182,7 @@ def phrases(blocks, vad):
             context = np.concatenate((history, padded))
             history = context[-32 * FRAME:].copy()
             # The pinned Silero wrapper mutates the last 64 samples of its input.
-            probabilities = vad(context).reshape(-1)[-frames:]
+            probabilities = vad(lift_quiet_speech(context)).reshape(-1)[-frames:]
             for i, probability in enumerate(probabilities):
                 frame = padded[i * FRAME:(i + 1) * FRAME]
                 timestamp = ended - max(0, len(samples) - (i + 1) * FRAME) / RATE
@@ -307,6 +315,18 @@ def close_alternatives(readings, previous):
         yield other
 
 
+def speech_features(whisper, audio, frames):
+    """Match Whisper's log-Mel silence without running an FFT over empty frames."""
+    # Add real context at both edges before the FFT. A zero in log-Mel
+    # space is much louder than silence and can sound like a new onset.
+    padded = np.pad(lift_quiet_speech(audio), (RATE // 5, RATE // 10))
+    features = whisper.feature_extractor(padded)
+    # Whisper clips at 8 log units below the peak, then scales by 1/4.
+    floor = max(-1.5, float(features.max()) - 2.0)
+    return np.pad(features, ((0, 0), (0, max(0, frames - features.shape[-1]))),
+                  constant_values=floor)
+
+
 class SpeechDecoder:
     """Decode a short window, sharing encoded features across hypotheses."""
 
@@ -341,18 +361,15 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def encode_english(self, audio, compact):
-        from faster_whisper.audio import pad_or_trim
+    def encode_english(self, audio):
+        # Shorter padding encouraged repeated English sentences in MP4
+        # tests. Keep the same input even when reducing the beam under load.
+        return self.whisper.encode(speech_features(self.whisper, audio, 1200))
 
-        # Even a merged phrase lasts at most 4.5 s. Only the trailing
-        # silence changes when the language pass is slow or audio queues up.
-        features = self.whisper.feature_extractor(audio)
-        return self.whisper.encode(pad_or_trim(features, length=1200 if compact else 2200))
-
-    def recognize(self, audio, continuous, can_refine, *, compact=False):
+    def recognize(self, audio, continuous, can_refine):
         previous = self.previous if continuous else None
         self.previous = None
-        encoded = self.encode_english(audio, compact)
+        encoded = self.encode_english(audio)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if not readings:
@@ -398,15 +415,8 @@ class KoreanSpeech:
         self.translator = translator
 
     def detect(self, audio, previous):
-        from faster_whisper.audio import pad_or_trim
-
         whisper = self.decoder.whisper
-        # Even merged phrases are at most 4.5 s. Avoid encoding 30 s of
-        # mostly silence for language detection on every English line.
-        # A little leading silence protects initials when a line begins at
-        # the very first audio sample. Padding adds no playback delay.
-        features = whisper.feature_extractor(np.pad(audio, (RATE // 5, 0)))
-        encoded = whisper.encode(pad_or_trim(features, length=600))
+        encoded = whisper.encode(speech_features(whisper, audio, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
         return input_language(scores, previous, len(audio) / RATE), encoded
 
@@ -457,6 +467,8 @@ class Models:
             sentencepiece.SentencePieceProcessor(model_file=str(root / "korean/source.spm")),
             ctranslate2.Translator(str(root / "korean"), device="cpu", compute_type="int8", intra_threads=1),
         )
+        # Only a second tokenizer and prompt. Share the multilingual model.
+        self.fast_english = SpeechDecoder(self.korean.decoder.whisper, language="en")
         self.language = None
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
@@ -470,7 +482,7 @@ class Models:
         # Initialize both encoders before the app starts sending live audio.
         silence = np.zeros(RATE // 4, dtype=np.float32)
         self.korean.detect(silence, None)
-        self.speech.encode_english(silence, compact=True)
+        self.speech.encode_english(silence)
 
     def caption(self, audio, *, continuous, can_refine):
         prior = self.language if continuous else None
@@ -482,11 +494,17 @@ class Models:
         if language == "ko":
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine)
+        elif monotonic() - start >= REFINE_LAG / 4 or not can_refine():
+            # If detection alone used a quarter of the budget or audio is
+            # queued, transcribe the features we already have. Don't seed
+            # the next English prompt from a rushed reading.
+            self.speech.previous = None
+            readings = self.fast_english.decode(encoded, 1)
+            english = readings[0].text if readings else None
+            if english and (HANGUL.search(english) or not re.search("[A-Za-z0-9]", english)):
+                return None
         else:
-            # A 600-frame detection pass taking a quarter of the refinement
-            # budget leaves little time for a full 2,200-frame English pass.
-            compact = monotonic() - start >= REFINE_LAG / 4 or not can_refine()
-            english = self.speech.recognize(audio, prior == "en", can_refine, compact=compact)
+            english = self.speech.recognize(audio, prior == "en", can_refine)
         if not english:
             return None
 

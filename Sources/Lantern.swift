@@ -112,6 +112,8 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Keep the only in-memory copy until the requested save succeeds or fails.
+        if session.exporting { return .terminateCancel }
         guard session.active else { return .terminateNow }
         session.stop {
             // A cancelled startup may complete synchronously, before this method returns.

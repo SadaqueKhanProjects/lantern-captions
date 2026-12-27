@@ -26,7 +26,8 @@ struct CaptionView: View {
     @State private var copyTask: Task<Void, Never>?
 
     private var example: Bool { session.phase == .idle && session.line == nil }
-    private var reviewing: Bool { !session.active && session.line != nil }
+    private var exportable: Bool { !session.active && !session.review.entries.isEmpty }
+    private var reviewing: Bool { exportable || (!session.active && session.line != nil) }
 
     var body: some View {
         let line = example ? previewLine : session.line
@@ -67,13 +68,17 @@ struct CaptionView: View {
             if let warning = session.warning {
                 Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
             }
+            if !session.active || (session.review.wholeSession && session.phase == .live) {
+                TranscriptControls(session: session)
+            }
             footer
         }
+        .disabled(session.exporting)
     }
 
     private var header: some View {
         HStack(spacing: 3) {
-            Label(example ? "Preview" : "Current caption", systemImage: "captions.bubble")
+            Label(example ? "Preview" : exportable ? statusTitle : "Current caption", systemImage: "captions.bubble")
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
                 .lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
@@ -81,6 +86,12 @@ struct CaptionView: View {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
             if let id = session.line?.id {
+                if exportable {
+                    let flagged = session.review.entries.last?.flagged == true
+                    tool(flagged ? "flag.fill" : "flag", flagged ? "Remove flag" : "Flag last line for review", flagged) {
+                        session.toggleFlag(id)
+                    }
+                }
                 tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
                     guard let caption = session.current, caption.id == id else { return }
                     copyCaption(caption, mode: preferencesStore.mode, revealed: revealed)
@@ -91,7 +102,7 @@ struct CaptionView: View {
                         if !Task.isCancelled { copied = false }
                     }
                 }
-                tool("trash", "Remove caption") { session.delete(id) }
+                tool("trash", "Remove current caption from Lantern and future exports") { session.delete(id) }
             }
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
                 pinned.toggle()
@@ -122,6 +133,8 @@ struct CaptionView: View {
                     Text(session.hasSound ? "Listening for dialogue…" : "Play a video to begin.")
                     Text("Lantern automatically detects English or Korean.")
                         .font(.callout).foregroundStyle(muted)
+                } else if exportable {
+                    Text("Your transcript is ready to export.")
                 } else {
                     Text("Start listening to begin a new session.")
                 }
@@ -154,27 +167,32 @@ struct CaptionView: View {
         if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live {
+            if session.review.wholeSession { return "Keeping transcript" }
             return session.hasSound ? "Latest caption only" : "Waiting for audio"
         }
         return "Clears on quit or in 24h"
     }
 
     private var listeningAction: (title: String, help: String) {
-        if session.active { return ("Stop", "Stop listening and keep the last caption for review.") }
-        if reviewing { return ("New session", "Clear the last caption when the new session starts listening.") }
+        if session.active { return ("Stop", "Finish the final caption and enable export.") }
+        if reviewing { return ("New session", "Clears the previous session when listening starts. Export first to keep a copy.") }
         return ("Start listening", "Listen to all Mac playback. No microphone or screen images.")
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
-                .foregroundStyle(session.hasSound ? mint : muted)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(statusTitle)
-                    .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
-                Text(statusDetail)
-                    .font(.system(size: 11)).foregroundStyle(muted).minimumScaleFactor(0.85)
-            }.lineLimit(1)
+            if exportable {
+                ExportButton(session: session)
+            } else {
+                Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(session.hasSound ? mint : muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(statusTitle)
+                        .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
+                    Text(statusDetail)
+                        .font(.system(size: 11)).foregroundStyle(muted).minimumScaleFactor(0.85)
+                }.lineLimit(1)
+            }
             Spacer(minLength: 0)
             Button {
                 session.toggle()
@@ -218,15 +236,15 @@ struct CaptionView: View {
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
             Divider()
-            Label("Latest caption only", systemImage: "clock").font(.headline)
+            Label("Transcript privacy", systemImage: "clock").font(.headline)
             if session.migrationFailed {
                 Text("Some older transcript files couldn’t be cleared.").font(.caption).foregroundStyle(amber)
             }
-            Text("Each caption replaces the previous one. Stop keeps the last caption until a new session starts, you quit or the caption reaches 24 hours, whichever comes first.")
+            Text("By default, only the latest caption stays in memory. Turn on review before listening to keep one session. Export after Stop, before the next session or quitting. Each caption expires after 24 hours.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Every hour, confirm within 60 seconds to keep listening.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Lantern hears playback from all Mac apps. Audio and captions stay in memory.")
+            Text("Lantern hears all Mac playback. JSON exports include hidden English and alternative readings. Saved files stay until you delete them. Audio is never saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 218).padding(18).tint(amber)

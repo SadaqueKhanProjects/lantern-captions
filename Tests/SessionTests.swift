@@ -234,12 +234,26 @@ enum SessionTests {
         precondition(review.entries.map(\.flagged) == [true, false])
         precondition(review.alerts.map(\.count) == [2])
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
+        let exported = root.appendingPathComponent("review.json")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        session.toggleFlag(engine.final!.id)
+        try await session.exportReview(to: exported)
+        let bytes = try Data(contentsOf: exported)
+        let json = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        let summary = json["summary"] as! [String: Any]
+        precondition(summary["flaggedLines"] as? [Int] == [2, 3] && !session.exporting)
         try await checkUnsuccessfulStarts(session, source: source) { engine }
         session.delete(review.entries.last!.line.id)
         precondition(session.line == nil && session.current == nil)
         precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [spoken.id])
         session.clearHistory()
         precondition(session.reviewSnapshot() == nil && session.review.alerts.isEmpty)
+        do {
+            try await session.exportReview(to: exported)
+            preconditionFailure("Cannot export cleared text")
+        } catch ReviewExport.Failure.unavailable {}
+        let remaining = try Data(contentsOf: exported)
+        precondition(remaining == bytes)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
 
         try await checkExpiry(store: store)

@@ -37,6 +37,7 @@ final class Session: ObservableObject {
     @Published private(set) var checkIn: ListeningLimit.Window?
     @Published private(set) var stoppedForInactivity = false
     @Published var keepTranscript = false
+    @Published private(set) var exporting = false
     private(set) var review = ReviewBuffer()
     let migrationFailed: Bool
     private let lifetime: Duration
@@ -94,6 +95,21 @@ final class Session: ObservableObject {
         return review.entries.isEmpty ? nil : review
     }
 
+    func exportReview(to url: URL) async throws {
+        guard !exporting, let review = reviewSnapshot() else { throw ReviewExport.Failure.unavailable }
+        exporting = true
+        defer { exporting = false }
+        let data = try await ReviewExport.data(for: review)
+        // Expiry can run while the dictionary actor prepares the file.
+        guard let current = reviewSnapshot(),
+              current.entries.count == review.entries.count,
+              current.entries.last?.line.id == review.entries.last?.line.id else {
+            throw ReviewExport.Failure.unavailable
+        }
+        try Task.checkCancellation()
+        try ReviewExport.save(data, to: url)
+    }
+
     func clearHistory() {
         expiryTask?.cancel()
         expiryTask = nil
@@ -125,6 +141,7 @@ final class Session: ObservableObject {
     }
 
     func toggle() {
+        guard !exporting else { return }
         if active { stop() } else { start() }
     }
 

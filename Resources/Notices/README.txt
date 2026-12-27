@@ -8,6 +8,20 @@ https://huggingface.co/Systran/faster-whisper-base
 Silero VAD is distributed with faster-whisper 1.2.1. The MIT licences are
 included in Whisper-LICENSE.txt and Silero-VAD-LICENSE.txt.
 
+Mandarin speech
+
+Lantern uses the unmodified 960 ms punctuated INT8 X-ASR model, dated
+2026-06-05, from the k2-fsa sherpa-onnx model releases.
+https://huggingface.co/GilgameshWind/X-ASR-zh-en
+https://github.com/Gilgamesh-J/X-ASR
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
+X-ASR and sherpa-onnx use the Apache License 2.0, included at
+../packages/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE.
+The Intel build links the Python extension directly to its bundled
+ONNX Runtime and omits the unused C and C++ API libraries.
+For Microsoft's ONNX Runtime 1.28.2, see ../models/sherpa-licenses/LICENSE
+and ../models/sherpa-licenses/ThirdPartyNotices.txt.
+
 Korean to English
 
 Lantern uses the Helsinki-NLP OPUS-MT Korean to English model in the

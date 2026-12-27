@@ -27,6 +27,7 @@ enum TranscriptStoreTests {
                 chinese: "我们今天去哪儿？", pinyin: "Wǒ men jīn tiān qù nǎr?", lagMs: 12345678))
         }
         let saved = try store.save(id: id, started: started, lines: lines)!
+        print("Transcript bytes for 1,200 captions:", saved.bytes)
         let raw = try String(contentsOf: saved.url, encoding: .utf8)
         precondition(saved.bytes == raw.utf8.count)
         precondition(raw.contains("[00:00:00]\nWǒ men jīn tiān qù nǎr?\n我们今天去哪儿？\nWhere are we going today? #0"))
@@ -35,6 +36,9 @@ enum TranscriptStoreTests {
         precondition(perms?.intValue == 0o600)
         let restored = try store.read(saved)
         precondition(restored.count == 1200 && restored[1000].timecode == "101:56:40")
+        precondition(restored[0].matches("WO men") && restored[0].matches("jīn tiān"))
+        precondition(restored[0].matches("哪儿") && restored[0].matches("TODAY"))
+        precondition(!restored[0].matches("tomorrow"))
         for (line, original) in zip(restored, lines) {
             precondition(line.offset == original.offset && line.caption.pinyin == original.caption.pinyin)
             precondition(line.caption.chinese == original.caption.chinese && line.caption.english == original.caption.english)
@@ -64,6 +68,13 @@ enum TranscriptStoreTests {
         try manager.createSymbolicLink(at: link, withDestinationURL: folder)
         expectFailure { _ = try TranscriptStore(directory: link).list() }
         expectFailure { _ = try TranscriptStore(directory: link).save(id: UUID(), started: started, lines: lines) }
+
+        let oldText = try String(contentsOf: second.url, encoding: .utf8)
+        let replacement = oldText.replacingOccurrences(of: "#0", with: "#1")
+        try replacement.write(to: second.url, atomically: true, encoding: .utf8)
+        expectFailure { _ = try store.read(second) }
+        expectFailure { try store.delete(second) }
+        precondition(manager.fileExists(atPath: second.url.path))
 
         let note = "Unrelated data"
         try note.write(to: second.url, atomically: true, encoding: .utf8)

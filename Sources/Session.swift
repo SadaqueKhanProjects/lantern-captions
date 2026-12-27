@@ -75,6 +75,7 @@ final class Session: ObservableObject {
             saved = try store.list()
             listFailed = false
         } catch {
+            saved = []
             listFailed = true
         }
     }

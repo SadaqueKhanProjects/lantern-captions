@@ -16,6 +16,10 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
+# The macOS bundle starts isolated Python without global site-packages.
+if __name__ == "__main__" and sys.flags.no_site:
+    sys.path.append(str(Path(__file__).parent / "packages"))
+
 import numpy as np
 from pypinyin import Style, lazy_pinyin
 
@@ -30,6 +34,14 @@ def emit(event, **fields):
 
 def to_pinyin(chinese):
     syllables = lazy_pinyin(chinese, style=Style.TONE)
+    # In these words 儿 modifies the preceding syllable. Keep separate
+    # readings such as 女儿 (daughter) and 儿童 (children) intact.
+    for match in reversed(list(re.finditer("哪儿|这儿|那儿|一会儿", chinese))):
+        # pypinyin groups adjacent ASCII characters, so count output tokens.
+        index = len(lazy_pinyin(chinese[:match.end()])) - 1
+        if 0 < index < len(syllables) and syllables[index] in ("ér", "er"):
+            syllables[index - 1] += "r"
+            syllables.pop(index)
     text = " ".join(" ".join(syllables).split())
     text = re.sub(r" +([,.?!:;，。！？：；、”》）])", r"\1", text)
     text = re.sub(r"([“《（]) +", r"\1", text)
@@ -139,6 +151,25 @@ def phrases(blocks, vad):
             history = np.empty(0, dtype=np.float32)
 
 
+def translate(english, tokenizer, translator):
+    # The model expects one sentence per input and can omit a following
+    # sentence in the same phrase. Keep titles like "Mr. Li" together.
+    sentences = re.split(r"(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=[A-Z])", english)
+    tokens = [tokenizer.encode(sentence, out_type=str) for sentence in sentences]
+    results = translator.translate_batch(tokens, beam_size=2, max_decoding_length=96, no_repeat_ngram_size=5)
+    # Short, isolated greetings often trigger invented follow-up questions.
+    greetings = {"hi": "你好", "hello": "你好", "good morning": "早上好",
+                 "good afternoon": "下午好", "good evening": "晚上好", "good night": "晚安"}
+    parts = []
+    for sentence, result in zip(sentences, results):
+        greeting = greetings.get(sentence.lower().rstrip(".!"))
+        text = greeting if greeting else join_tokens(result.hypotheses[0])
+        if text and text[-1] not in "。！？.!?" and (len(sentences) > 1 or greeting):
+            text += "！" if sentence.endswith("!") else "。"
+        parts.append(text)
+    return "".join(parts)
+
+
 class Models:
     def __init__(self, root):
         import onnxruntime
@@ -178,11 +209,7 @@ class Models:
         if not english or not any(c.isalnum() for c in english):
             return None
 
-        tokens = self.tokenizer.encode(english, out_type=str)
-        result = self.translator.translate_batch(
-            [tokens], beam_size=2, max_decoding_length=96, no_repeat_ngram_size=5,
-        )[0]
-        chinese = join_tokens(result.hypotheses[0])
+        chinese = translate(english, self.tokenizer, self.translator)
         if not chinese:
             return None
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese))

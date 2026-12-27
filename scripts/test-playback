@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/swiftc Sources/CaptionWorker.swift Tests/PlaybackTests.swift -o .build/playback-test
+say -v Samantha -r 164 -o .build/test.aiff 'Good morning. Where are we going today? Would you like a cup of coffee? I think we should take the train. Thank you very much.'
+afconvert -f WAVE -d LEI16@16000 -c 1 .build/test.aiff .build/test.wav
+.venv/bin/python - <<'PY'
+import wave
+from pathlib import Path
+with wave.open(".build/test.wav") as f:
+    Path(".build/test.pcm").write_bytes(f.readframes(f.getnframes()))
+PY
+.build/playback-test "${1:-.build/Lantern.app/Contents/Resources}" .build/test.pcm

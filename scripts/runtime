@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+resources=$1
+mkdir -p "$resources/packages"
+# Use the stable installation path (e.g. Homebrew opt) rather than a Cellar version.
+home=$(sed -n 's/^home = //p' .venv/pyvenv.cfg)
+version=$(.venv/bin/python -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
+test -x "$home/$version"
+printf '%s\n' "$home/$version" > "$resources/python-path"
+cp engine/worker.py "$resources/"
+cp -R models "$resources/"
+rsync -a --exclude __pycache__ --exclude pip --exclude 'pip-*.dist-info' \
+    ".venv/lib/$version/site-packages/" "$resources/packages/"

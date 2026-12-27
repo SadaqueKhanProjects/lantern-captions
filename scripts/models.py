@@ -9,14 +9,14 @@ from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
 WHISPER = (
-    "https://huggingface.co/Systran/faster-whisper-base.en/resolve/"
-    "3d3d5dee26484f91867d81cb899cfcf72b96be6c/"
+    "https://huggingface.co/Systran/faster-whisper-tiny.en/resolve/"
+    "0d3d19a32d3338f10357c0889762bd8d64bbdeba/"
 )
 WHISPER_FILES = {
-    "config.json": "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb",
+    "config.json": "14b1b421a90349bc551b881461426b561a874049cb9e4c4864f2ca384f6a7cc5",
     "tokenizer.json": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
     "vocabulary.txt": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
-    "model.bin": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef",
+    "model.bin": "1a5afae06a4db91c975c9a9d78be5cc110ee4ea022ad57d55492e4550e936b2a",
 }
 ARGOS = "translate-en_zh-1_9"
 ARGOS_SHA = "433e7c4f034d87fbe2353161e05f18646d7999452f801a4e1f0378522b9850ab"
@@ -82,4 +82,4 @@ if __name__ == "__main__":
         install(parser.parse_args().root.expanduser())
     except (OSError, ValueError, BadZipFile) as exc:
         raise SystemExit(f"Model setup failed: {exc}. Rerun setup to retry.") from exc
-    print("Verified Whisper base.en and Argos English to Chinese 1.9.")
+    print("Verified Whisper tiny.en and Argos English to Chinese 1.9.")

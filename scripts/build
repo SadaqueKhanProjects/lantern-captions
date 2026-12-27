@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=.build/Lantern.app
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources"
+cp Resources/Info.plist "$app/Contents/"
+scripts/swiftc -whole-module-optimization -O Sources/*.swift -o "$app/Contents/MacOS/Lantern"
+if [[ ! -f .build/Lantern.icns || scripts/Icon.swift -nt .build/Lantern.icns ]]; then
+    scripts/swiftc scripts/Icon.swift -o .build/icon
+    .build/icon .build/Lantern.iconset
+    iconutil -c icns .build/Lantern.iconset
+fi
+cp .build/Lantern.icns "$resources/"
+scripts/runtime "$resources"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+echo "Built $app"

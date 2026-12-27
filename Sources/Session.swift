@@ -38,6 +38,8 @@ final class Session: ObservableObject {
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
     @Published private(set) var hasSound = false
+    @Published private(set) var checkIn: ListeningLimit.Window?
+    @Published private(set) var stoppedForInactivity = false
     @Published var autosave: Bool {
         didSet { defaults.set(autosave, forKey: "saveSessions") }
     }
@@ -55,14 +57,19 @@ final class Session: ObservableObject {
     private var timeout: Task<Void, Never>?
     private var quiet: Task<Void, Never>?
     private var onStopped: (() -> Void)?
+    private let timing: ListeningLimit.Timing
+    private var limit: ListeningLimit?
+    private var checkInTask: Task<Void, Never>?
 
     var active: Bool { worker != nil }
     var current: Caption? { lines.last?.caption }
 
     init(store: TranscriptStore = TranscriptStore(), defaults: UserDefaults = .standard,
+         timing: ListeningLimit.Timing = .init(),
          makeEngine: @escaping (@escaping (WorkerEvent) -> Void) -> SpeechEngine = CaptionWorker.init,
          makeSource: @escaping () -> PlaybackSource = { SystemAudio() }) {
         self.store = store
+        self.timing = timing
         self.defaults = defaults
         self.autosave = defaults.object(forKey: "saveSessions") as? Bool ?? true
         self.makeEngine = makeEngine
@@ -118,6 +125,7 @@ final class Session: ObservableObject {
     private func start() {
         guard !saveFailed, let resources = Bundle.main.resourceURL else { return }
         clear()
+        stoppedForInactivity = false
         issue = nil
         needsAccess = false
         let id = UUID()
@@ -173,10 +181,12 @@ final class Session: ObservableObject {
 
     private func listen(to source: PlaybackSource, worker: SpeechEngine, id: UUID) async {
         guard sessionID == id, phase == .requesting else { return }
+        let gate = ListeningLimit()
+        limit = gate
         do {
             var nextSample: TimeInterval = 0
             try await source.start(onPCM: { [weak self] pcm in
-                worker.send(pcm)
+                guard gate.forward({ worker.send(pcm) }) else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 guard now >= nextSample else { return }
                 nextSample = now + 0.2
@@ -203,6 +213,7 @@ final class Session: ObservableObject {
             started = Date()
             startUptime = ProcessInfo.processInfo.systemUptime
             phase = .live
+            scheduleCheckIn()
         } catch {
             guard sessionID == id, phase == .requesting else { return }
             if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue || !CGPreflightScreenCaptureAccess() {
@@ -212,6 +223,51 @@ final class Session: ObservableObject {
                 fail(error.localizedDescription)
             }
         }
+    }
+
+    private func scheduleCheckIn(replacing previous: ListeningLimit.Window? = nil) {
+        guard let window = limit?.schedule(timing, replacing: previous) else {
+            stopForInactivity()
+            return
+        }
+        checkInTask?.cancel()
+        checkIn = nil
+        let id = sessionID
+        checkInTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            do {
+                try await clock.sleep(until: window.prompt)
+                guard !Task.isCancelled, self?.sessionID == id, self?.phase == .live else { return }
+                if clock.now < window.deadline {
+                    self?.checkIn = window
+                    try await clock.sleep(until: window.deadline)
+                }
+                guard !Task.isCancelled, self?.sessionID == id, self?.phase == .live else { return }
+                self?.stopForInactivity()
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled, self?.sessionID == id { self?.stopForInactivity() }
+            }
+        }
+    }
+
+    func respond(to window: ListeningLimit.Window, keepListening: Bool) {
+        guard phase == .live, checkIn == window else { return }
+        if keepListening { scheduleCheckIn(replacing: window) } else { stop() }
+    }
+
+    private func stopForInactivity() {
+        stoppedForInactivity = true
+        stop()
+    }
+
+    private func endCheckIn() {
+        limit?.close()
+        limit = nil
+        checkInTask?.cancel()
+        checkInTask = nil
+        checkIn = nil
     }
 
     private func showSound() {
@@ -233,6 +289,7 @@ final class Session: ObservableObject {
         guard active else { completion?(); return }
         if let completion { onStopped = completion }
         guard phase != .finishing else { return }
+        endCheckIn()
         guard phase == .live, let worker, let source = capture else { complete(); return }
         phase = .finishing
         capture = nil
@@ -251,6 +308,7 @@ final class Session: ObservableObject {
 
     private func complete() {
         guard active else { return }
+        endCheckIn()
         timeout?.cancel()
         warningTask?.cancel()
         quiet?.cancel()

@@ -1,0 +1,42 @@
+name: Intel Mac
+on:
+  pull_request:
+    paths:
+      - .github/workflows/intel.yml
+      - Sources/**
+      - Tests/**
+      - engine/**
+      - scripts/**
+      - Resources/**
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      LANTERN_ARCH: x86_64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Build and extract the Intel download
+        run: |
+          test "$(uname -m)" = x86_64
+          python3 -m venv .venv
+          python3 scripts/build-intel
+          ditto -x -k .build/Lantern-*-Intel.zip ".build/Intel Download"
+          codesign --verify --strict --deep ".build/Intel Download/Lantern.app"
+          python3 scripts/check-intel ".build/Intel Download/Lantern.app"
+      - name: Check Mandarin lookups and caption history
+        run: |
+          python3 -m unittest Tests.test_dictionary -v
+          scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
+          scripts/test-history
+      - name: Stream synthetic speech through the extracted app
+        run: scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"

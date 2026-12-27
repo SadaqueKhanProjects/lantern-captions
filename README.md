@@ -6,13 +6,11 @@ Practise Mandarin while watching **English or Korean** videos. A floating Mac wi
 
 ## Download for Intel Macs
 
-[Download Lantern 1.8 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.8.0/Lantern-1.8-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.8.0)
-
-The 1.8 ZIP still has the multi-sentence feed. The source build described below keeps only the latest caption.
+[Download Lantern 1.9 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.9.0/Lantern-1.9-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.9.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.8 removes verified older transcript files from that folder and keeps only recent captions in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.9 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -59,9 +57,9 @@ Every mode uses the same conversational Mandarin. Choose a mode at the top of th
 | --- | --- |
 | **Learning** (default) | Pinyin, characters, the English line, a study note and the dictionary. |
 | **Natural** | A compact caption with pinyin, characters and English. You can open the dictionary separately. |
-| **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. Search uses only Chinese and pinyin. |
+| **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. |
 
-<img src="docs/immersion.png" width="652" alt="Immersion with a Show English button under each sentence">
+<img src="docs/immersion.png" width="652" alt="Immersion with a Show English button under the current sentence">
 
 Try the preview in **Learning**. “I'm running late” becomes **我快迟到了。** The **Literal meaning** is “I'm about to be late.” Click the arrows beside the label to see **Word order** instead, with a dot between each word and brackets for grammar notes. Here you’ll see **I · about to · be late · [change]**.
 
@@ -69,7 +67,7 @@ Lantern has full English explanations for a selection of common expressions. For
 
 ## Understand each word
 
-The left-hand **Dictionary** follows the highlighted sentence. Read from top to bottom in Mandarin word order.
+The left-hand **Dictionary** follows the current sentence. Read from top to bottom in Mandarin word order.
 
 | Chinese | Pinyin | English |
 | --- | --- | --- |
@@ -119,11 +117,15 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 ## Timing and language quality
 
-Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 3.6 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
+See the [video test results](docs/speech-evaluation.md) for English and South Korean speech at different speeds and noise levels. The tests measure speech recognition, caption timing and whether the Mandarin keeps the original meaning.
+
+Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 4.35 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
 
 For English speech, Lantern checks up to three possible readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
-The previous line is held in memory for this check. A language switch, a pause of two seconds or more, skipped speech or a new listening session clears that context. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
+The previous clear English line is held briefly in the worker for this check. A language switch, a pause of two seconds or more, skipped speech or a new listening session clears that context. A corrected line does not guide the next correction.
+
+If the Mac falls behind, Lantern can process two adjacent phrases together and show them in one caption. To catch up it can also reuse the multilingual speech model for English. This saves a second pass over the audio and can reduce accuracy. After Stop, the worker finishes remaining English lines with its usual English model. This is automatic and requires no new permissions.
 
 Lantern recognises some idioms, slang and short replies. “It's a piece of cake” can become **这太简单了！** when something is easy, or **这是一块蛋糕。** in a conversation about dessert. A setback such as missing the last train can make “Oh, great” come out as **这下可好了！** Lantern uses the words and recent context for these cues. It cannot reliably recognise sarcasm from a voice alone.
 
@@ -161,7 +163,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.8-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.9-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

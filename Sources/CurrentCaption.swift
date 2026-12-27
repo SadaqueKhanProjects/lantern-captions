@@ -26,12 +26,12 @@ struct CurrentCaption: View {
                         Text(line.timestamp, format: .dateTime.hour().minute().second())
                             .monospacedDigit()
                     }
-                    if english && line.caption.sourceLanguage == "ko" {
-                        Text("From Korean")
+                    if english, let source = line.caption.englishTranslationSource {
+                        Text("From \(source)")
                             .foregroundStyle(muted)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(muted.opacity(0.10), in: Capsule())
-                            .help("The English line is translated from Korean audio.")
+                            .help("The English line is translated from \(source) audio.")
                     }
                 }
                 .font(.system(size: 11, weight: .medium))

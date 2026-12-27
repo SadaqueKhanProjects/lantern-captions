@@ -3,23 +3,32 @@ import Foundation
 @main
 enum ReadingModeTests {
     static func checkCaptionLanguages() throws {
-        for language: String? in ["ko", "en", nil] {
+        let sources: [(String?, String?)] = [("ko", "Korean"), ("zh", "Mandarin"), ("en", nil), (nil, nil)]
+        for (language, translationSource) in sources {
             var payload: [String: Any] = [
                 "type": "caption", "english": "It's up to you.", "chinese": "你决定吧。",
                 "pinyin": "Nǐ jué dìng ba。", "lagMs": 360, "literal": "You decide."
             ]
             payload["sourceLanguage"] = language
+            if language == "zh" {
+                payload["literal"] = NSNull()
+                payload["sourceText"] = "你決定吧。"
+                payload["chineseScore"] = 0.98
+            }
             let data = try JSONSerialization.data(withJSONObject: payload)
             guard case .caption(let caption) = try JSONDecoder().decode(WorkerEvent.self, from: data) else {
                 preconditionFailure("Expected a caption")
             }
             precondition(caption.sourceLanguage == language)
+            precondition(caption.englishTranslationSource == translationSource)
+            precondition(caption.chineseScore == (language == "zh" ? 0.98 : nil))
             let mandarin = "Nǐ jué dìng ba。\n你决定吧。"
             let withEnglish = mandarin + "\nIt's up to you."
             precondition(ReadingMode.immersion.copyText(caption, revealed: nil) == mandarin)
             precondition(ReadingMode.immersion.copyText(caption, revealed: caption.id) == withEnglish)
             precondition(ReadingMode.natural.copyText(caption, revealed: nil) == withEnglish)
-            precondition(ReadingMode.learning.copyText(caption, revealed: nil) == withEnglish + "\nLiteral meaning — You decide.")
+            let note = language == "zh" ? "" : "\nLiteral meaning — You decide."
+            precondition(ReadingMode.learning.copyText(caption, revealed: nil) == withEnglish + note)
         }
     }
 
@@ -41,6 +50,6 @@ enum ReadingModeTests {
         precondition(mode.copyText(first, revealed: first.id).hasSuffix(first.english))
         precondition(ReadingMode.learning.copyText(first, revealed: nil).hasSuffix(first.literal!))
         precondition(ReadingMode.natural.copyText(first, revealed: nil).hasSuffix(first.english))
-        print("Korean, English and legacy captions, modes, dictionary visibility, reveal and clipboard checks passed")
+        print("Mandarin, Korean, English and legacy captions, modes, dictionary visibility, reveal and clipboard checks passed")
     }
 }

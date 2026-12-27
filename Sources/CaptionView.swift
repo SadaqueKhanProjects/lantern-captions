@@ -131,7 +131,7 @@ struct CaptionView: View {
                 Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(amber)
                 if session.active {
                     Text(session.hasSound ? "Listening for dialogue…" : "Play a video to begin.")
-                    Text("Lantern automatically detects English or Korean.")
+                    Text("Auto-detects English, Korean and Mandarin.")
                         .font(.callout).foregroundStyle(muted)
                 } else if exportable {
                     Text("Your transcript is ready to export.")
@@ -163,7 +163,7 @@ struct CaptionView: View {
     }
 
     private var statusDetail: String {
-        if example { return "English or Korean" }
+        if example { return "English, Korean, Mandarin" }
         if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live {
@@ -191,6 +191,7 @@ struct CaptionView: View {
                         .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
                     Text(statusDetail)
                         .font(.system(size: 11)).foregroundStyle(muted).minimumScaleFactor(0.85)
+                        .lineLimit(example ? 2 : 1)
                 }.lineLimit(1)
             }
             Spacer(minLength: 0)

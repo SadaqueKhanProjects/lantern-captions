@@ -16,6 +16,13 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
+# Keep native diagnostics (notably Intel MKL warnings written directly to
+# descriptor 1) out of the app's JSON stream, even during model imports.
+events = sys.stdout
+if __name__ == "__main__":
+    events = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+
 # The macOS bundle starts isolated Python without global site-packages.
 if __name__ == "__main__" and sys.flags.no_site:
     sys.path.append(str(Path(__file__).parent / "packages"))
@@ -29,7 +36,7 @@ BATCH = 4 * FRAME
 
 
 def emit(event, **fields):
-    print(json.dumps(dict(type=event, **fields), ensure_ascii=False), flush=True)
+    print(json.dumps(dict(type=event, **fields), ensure_ascii=False), file=events, flush=True)
 
 
 def to_pinyin(chinese):

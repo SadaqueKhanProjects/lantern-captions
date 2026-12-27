@@ -55,13 +55,13 @@ final class Session: ObservableObject {
         do {
             try engine.start(resources: resources)
             timeout = Task {
-                try? await Task.sleep(for: .seconds(45))
+                try? await Task.sleep(for: .seconds(CaptionWorker.startupSeconds))
                 if !Task.isCancelled && id == sessionID && phase == .loading {
-                    fail("Loading timed out. Restart Lantern or rebuild the app.")
+                    fail("Loading timed out. Reopen Lantern and try again.")
                 }
             }
         } catch {
-            fail("Couldn’t start Python. Run setup and rebuild Lantern.")
+            fail("Couldn’t start the language engine. Reinstall Lantern and try again.")
         }
     }
 

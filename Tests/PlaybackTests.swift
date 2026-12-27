@@ -23,7 +23,7 @@ enum PlaybackTests {
         }
         try worker.start(resources: resources)
         defer { worker.stop() }
-        precondition(ready.wait(timeout: .now() + 45) == .success, "Worker startup failed")
+        precondition(ready.wait(timeout: .now() + .seconds(CaptionWorker.startupSeconds)) == .success, "Worker startup failed")
         let start = ProcessInfo.processInfo.systemUptime
         for index in stride(from: 0, to: speech.count, by: 320) {
             worker.send(speech.subdata(in: index..<min(index + 320, speech.count)))

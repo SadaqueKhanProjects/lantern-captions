@@ -467,6 +467,8 @@ class Models:
             sentencepiece.SentencePieceProcessor(model_file=str(root / "korean/source.spm")),
             ctranslate2.Translator(str(root / "korean"), device="cpu", compute_type="int8", intra_threads=1),
         )
+        # Only a second tokenizer and prompt. Share the multilingual model.
+        self.fast_english = SpeechDecoder(self.korean.decoder.whisper, language="en")
         self.language = None
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
@@ -484,6 +486,7 @@ class Models:
 
     def caption(self, audio, *, continuous, can_refine):
         prior = self.language if continuous else None
+        start = monotonic()
         language, encoded = self.korean.detect(audio, prior)
         self.language = None
         # A translated line must never bias the next English transcription.
@@ -491,6 +494,15 @@ class Models:
         if language == "ko":
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine)
+        elif monotonic() - start >= REFINE_LAG / 4 or not can_refine():
+            # If detection alone used a quarter of the budget or audio is
+            # queued, transcribe the features we already have. Don't seed
+            # the next English prompt from a rushed reading.
+            self.speech.previous = None
+            readings = self.fast_english.decode(encoded, 1)
+            english = readings[0].text if readings else None
+            if english and (HANGUL.search(english) or not re.search("[A-Za-z0-9]", english)):
+                return None
         else:
             english = self.speech.recognize(audio, prior == "en", can_refine)
         if not english:

@@ -87,6 +87,20 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(self.decoder.recognize(self.audio, True, lambda: True), self.first.text)
         self.assertIsNone(self.decoder.previous)
 
+    def test_context_budget_and_silence_filters(self):
+        self.decoder.tokens = Mock()
+        self.decoder.tokens.encode.return_value = list(range(80))
+        self.decoder.tokens.decode.return_value = "Unexpected speech."
+        self.decoder.suppressed = []
+        self.whisper.get_prompt.return_value = [1, 2]
+        for score, silence in [(-0.1, 0.8), (-1.4, 0.7), (-2.0, 0.05)]:
+            self.whisper.model.generate.return_value = [
+                SimpleNamespace(scores=[score], sequences_ids=[[7, 8, 9]], no_speech_prob=silence),
+            ]
+            self.assertEqual(SpeechDecoder.decode(self.decoder, "audio", 2, self.previous), [])
+            self.whisper.get_prompt.assert_called_with(self.decoder.tokens, list(range(48, 80)),
+                                                        without_timestamps=True)
+
     def test_skip_context_for_material_changes_and_poor_matches(self):
         for first, second in [
             ("You can leave.", "You can't leave."), ("Never go back.", "Please go back."),

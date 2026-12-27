@@ -45,6 +45,8 @@ import Foundation
         precondition(child.contains { $0.pinyin == "nǚ ér" && $0.meanings.first == "daughter" })
         precondition(child.contains { $0.pinyin == "nǎr" && $0.meanings.first == "where" })
         precondition(child.last?.pinyin == "le")
+        let thanks = try await words("不用了，谢谢。", "Bù yòng le，xiè xie。")
+        precondition(thanks[0].characters == "不用" && thanks[0].meanings.first == "no need to")
         let repeatWords = try await words("还，还。", "Hái，huán。")
         precondition(repeatWords[0].meanings.first!.contains("still"))
         precondition(repeatWords[1].meanings.first!.contains("return"))

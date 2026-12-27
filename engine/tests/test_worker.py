@@ -3,11 +3,11 @@ import queue
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-from engine.worker import BATCH, FRAME, Segmenter, feed, join_tokens, pcm_blocks, phrases, to_pinyin, translate
+from engine.worker import BATCH, FRAME, Segmenter, feed, join_tokens, pcm_blocks, phrases, run, to_pinyin, translate
 
 
 class RenderingTests(unittest.TestCase):
@@ -88,34 +88,57 @@ class StreamTests(unittest.TestCase):
     def test_pipe_goes_idle_then_resumes(self):
         read_fd, write_fd = os.pipe()
         try:
-            blocks = pcm_blocks(read_fd)
+            eof = threading.Event()
+            blocks = pcm_blocks(read_fd, eof)
             os.write(write_fd, b"AB")
             data, _, boundary = next(blocks)
             self.assertEqual((data, boundary), (b"AB", True))
+            self.assertFalse(eof.is_set())
             os.write(write_fd, b"CD")
             os.close(write_fd)
             write_fd = None
             data, _, boundary = next(blocks)
             self.assertEqual((data, boundary), (b"CD", True))
+            self.assertTrue(eof.is_set())
             self.assertEqual(list(blocks), [])
         finally:
             if write_fd is not None:
                 os.close(write_fd)
             os.close(read_fd)
 
-    def test_backlog_drops_oldest_and_reports_gap(self):
+    def test_stop_keeps_final_phrase_even_if_inference_is_behind(self):
+        models = Mock()
+        models.vad.side_effect = lambda audio: np.ones(len(audio) // FRAME)
+        models.caption.return_value = {"english": "Last words"}
+        read_fd, write_fd = os.pipe()
+        try:
+            with os.fdopen(write_fd, "wb") as writer:
+                writer.write(bytes(6 * FRAME * 2))
+            # Two PCM reads followed by a four-second delay before inference.
+            with patch("engine.worker.monotonic", side_effect=[1.0, 1.1, 5.1, 5.1]), \
+                    patch("engine.worker.emit") as emit:
+                run(models, read_fd)
+            self.assertEqual(emit.call_args_list, [
+                call("ready"), call("caption", english="Last words", lagMs=4000),
+            ])
+        finally:
+            os.close(read_fd)
+
+    def test_backlog_drops_oldest_while_live_then_drains_in_order(self):
         pending = queue.Queue(maxsize=2)
-        finished = threading.Event()
+        eof = threading.Event()
 
         def source():
             yield from range(10)
-            finished.set()
+            eof.set()
+            yield 10  # The final buffered phrase must not evict 8 or 9.
 
-        thread = threading.Thread(target=feed, args=(source(), pending), daemon=True)
+        thread = threading.Thread(target=feed, args=(source(), pending, eof), daemon=True)
         thread.start()
-        self.assertTrue(finished.wait(2))
+        self.assertTrue(eof.wait(2))
         self.assertEqual(pending.get(timeout=1), (8, True))
         self.assertEqual(pending.get(timeout=1), (9, True))
+        self.assertEqual(pending.get(timeout=1), (10, False))
         self.assertIsNone(pending.get(timeout=1))
         thread.join(1)
         self.assertFalse(thread.is_alive())

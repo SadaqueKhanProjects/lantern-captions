@@ -3,16 +3,16 @@ import SwiftUI
 let amber = Color(red: 1, green: 0.76, blue: 0.47)
 let muted = Color(red: 0.67, green: 0.72, blue: 0.75)
 let mint = Color(red: 0.43, green: 0.88, blue: 0.74)
-private let preview = Caption(english: "Where are we going today?",
-                              chinese: "我们今天去哪里？",
-                              pinyin: "Wǒ men jīn tiān qù nǎ lǐ?", lagMs: 0)
+private let preview = Caption(english: "I'm running late.", chinese: "我快迟到了。",
+                              pinyin: "Wǒ kuài chí dào le.", lagMs: 0, literal: "I'm about to be late.")
 
 struct CaptionView: View {
     @ObservedObject var session: Session
     var pinWindow: (Bool) -> Void
     var openHistory: (HistoryPage) -> Void
     var resizeDictionary: (Bool) -> Void = { _ in }
-    @AppStorage("dictionary") private var dictionary = true
+    var preferencesStore = ReadingPreferences()
+    @State private var revealed: UUID?
     @State private var reviewed: Caption?
     @AppStorage("pin") private var pinned = true
     @AppStorage("size") private var size = 1.0
@@ -34,24 +34,29 @@ struct CaptionView: View {
     }
 
     var body: some View {
-        DictionaryLayout(caption: studyCaption, visible: $dictionary, history: history) { word in
+        DictionaryLayout(caption: studyCaption, visible: preferencesStore.sidebar(), history: history) { word in
             panel(word)
         }
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
         .onAppear { pinWindow(pinned) }
-        .onChange(of: dictionary) { _, value in resizeDictionary(value) }
+        .onChange(of: preferencesStore.sidebar().wrappedValue) { _, value in resizeDictionary(value) }
+        .onChange(of: preferencesStore.mode) { _, _ in revealed = nil }
         .onChange(of: pinned) { _, value in pinWindow(value) }
-        .onChange(of: history) { _, active in if !active { reviewed = nil } }
+        .onChange(of: history) { _, active in
+            revealed = nil
+            if !active { reviewed = nil }
+        }
         .onChange(of: session.issue) { _, problem in if problem != nil { history = false } }
-        .onChange(of: session.current?.id) { _, _ in copied = false }
+        .onChange(of: session.current?.id) { _, _ in copied = false; revealed = nil }
     }
 
     private func panel(_ word: CaptionWord?) -> some View {
         VStack(spacing: 0) {
             header
+            ModeBar()
             if history {
-                HistoryView(session: session, reviewed: $reviewed, dictionary: $dictionary, highlight: word) { page in
+                HistoryView(session: session, reviewed: $reviewed, dictionary: preferencesStore.sidebar(), highlight: word) { page in
                     openHistory(page)
                     history = false
                 }
@@ -93,13 +98,13 @@ struct CaptionView: View {
             }
             .labelsHidden().pickerStyle(.segmented).frame(width: 164)
             Spacer(minLength: 0)
-            if !dictionary {
-                tool("sidebar.left", "Show dictionary") { dictionary = true }
+            if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
+                tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
             if !history {
                 if let line = session.current {
                     tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
-                        copyCaption(line)
+                        copyCaption(line, mode: preferencesStore.mode, revealed: revealed)
                         copied = true
                         copyTask?.cancel()
                         copyTask = Task {
@@ -125,16 +130,10 @@ struct CaptionView: View {
     }
 
     private func reading(_ caption: Caption, _ word: CaptionWord?) -> some View {
-        ViewThatFits(in: .vertical) {
-            CaptionText(caption: caption, scale: size, highlight: word)
-            CaptionText(caption: caption, scale: size * 0.88, highlight: word)
-            CaptionText(caption: caption, scale: max(0.70, size * 0.76), highlight: word)
-            ScrollView {
-                CaptionText(caption: caption, scale: max(0.70, size * 0.76), highlight: word)
-            }.id(caption.id)
-        }
-        .padding(.horizontal, 23).padding(.vertical, 9)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        CaptionText(caption: caption, scale: size, revealed: $revealed, highlight: word, fit: true)
+            .id(caption.id)
+            .padding(.horizontal, 23).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var waiting: some View {
@@ -219,9 +218,14 @@ struct CaptionView: View {
                 Slider(value: $size, in: 0.7...1.5, step: 0.1).accessibilityLabel("Text size")
                 Text("A").font(.title2)
             }
-            Toggle("Pinyin", isOn: $showPinyin).disabled(!showChinese && !showEnglish)
-            Toggle("Chinese characters", isOn: $showChinese).disabled(!showPinyin && !showEnglish)
-            Toggle("English", isOn: $showEnglish).disabled(!showChinese && !showPinyin)
+            if preferencesStore.mode == .immersion {
+                Text("Immersion shows Chinese and pinyin. Reveal English for one caption at a time.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle("Pinyin", isOn: $showPinyin).disabled(!showChinese && !showEnglish)
+                Toggle("Chinese characters", isOn: $showChinese).disabled(!showPinyin && !showEnglish)
+                Toggle("English", isOn: $showEnglish).disabled(!showChinese && !showPinyin)
+            }
             Divider()
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
@@ -238,10 +242,10 @@ let lanternBackground = LinearGradient(colors: [Color(red: 0.12, green: 0.16, bl
                            startPoint: .topLeading, endPoint: .bottomTrailing)
 
 @MainActor
-func copyCaption(_ line: Caption) {
+func copyCaption(_ line: Caption, mode: ReadingMode, revealed: UUID?) {
     let board = NSPasteboard.general
     board.clearContents()
-    board.setString([line.pinyin, line.chinese, line.english].joined(separator: "\n"), forType: .string)
+    board.setString(mode.copyText(line, revealed: revealed), forType: .string)
 }
 
 func tool(_ icon: String, _ hint: String, _ active: Bool = false,
@@ -260,7 +264,12 @@ func tool(_ icon: String, _ hint: String, _ active: Bool = false,
 struct CaptionText: View {
     let caption: Caption
     let scale: Double
+    @Binding var revealed: UUID?
     var highlight: CaptionWord? = nil
+    var fit = false
+    @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
+    @State private var order: String?
+    @State private var preferOrder = false
 
     private func emphasized(_ text: String, _ span: NSRange?) -> Text {
         guard let span, let range = Range(span, in: text) else { return Text(verbatim: text) }
@@ -274,22 +283,55 @@ struct CaptionText: View {
     @AppStorage("pinyin") private var showPinyin = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11 * scale) {
-            if showPinyin {
+        Group {
+            if fit {
+                ViewThatFits(in: .vertical) {
+                    text(scale)
+                    text(scale * 0.88)
+                    text(max(0.70, scale * 0.76))
+                    ScrollView { text(max(0.70, scale * 0.76)) }
+                }
+            } else {
+                text(scale)
+            }
+        }
+        .task(id: mode == .learning && showEnglish ? caption.id : nil) {
+            guard mode == .learning && showEnglish else { return }
+            if let words = try? await MandarinDictionary.shared.words(for: caption), !Task.isCancelled {
+                order = StudyGloss.wordOrder(words)
+            }
+        }
+    }
+
+    private func text(_ scale: Double) -> some View {
+        let english = mode.englishVisible(enabled: showEnglish, caption: caption.id, revealed: revealed)
+        return VStack(alignment: .leading, spacing: 10 * scale) {
+            if showPinyin || mode == .immersion {
                 emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
-                    .foregroundStyle(amber).lineSpacing(3)
+                    .foregroundStyle(amber).lineSpacing(3).textSelection(.enabled)
             }
-            if showChinese {
+            if showChinese || mode == .immersion {
                 emphasized(caption.chinese, highlight?.characterRange).font(.system(size: 29 * scale, weight: .medium))
-                    .tracking(1.2).foregroundStyle(.white).lineSpacing(3)
+                    .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
             }
-            if showEnglish {
+            if english {
                 Text(caption.english).font(.system(size: 17 * scale))
-                    .foregroundStyle(Color(white: 0.79)).lineSpacing(2)
+                    .foregroundStyle(Color(white: 0.79)).lineSpacing(2).textSelection(.enabled)
+            }
+            if mode == .learning && english {
+                StudyNote(caption: caption, scale: scale, order: order, preferOrder: $preferOrder)
+            } else if mode == .immersion {
+                Button {
+                    revealed = english ? nil : caption.id
+                } label: {
+                    Label(english ? "Hide English" : "Show English", systemImage: english ? "eye.slash" : "eye")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .foregroundStyle(mint).background(mint.opacity(0.1), in: Capsule())
+                }.buttonStyle(.plain)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
     }
 }

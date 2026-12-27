@@ -19,7 +19,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenu()
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 700)
-        let frame = NSRect(x: screen.maxX - 446, y: screen.midY - 166, width: 422, height: 332)
+        let frame = NSRect(x: screen.maxX - 446, y: screen.midY - 188, width: 422, height: 376)
         let window = NSPanel(contentRect: frame,
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
@@ -35,7 +35,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titlebarSeparatorStyle = .none
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.isMovableByWindowBackground = true
-        window.contentMinSize = NSSize(width: 334, height: 238)
+        window.contentMinSize = NSSize(width: 334, height: 290)
         let view = CaptionView(session: session, pinWindow: { [weak self] pinned in
             self?.panel.level = pinned ? .floating : .normal
             self?.historyPanel?.level = pinned ? .floating : .normal
@@ -49,7 +49,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView = host
         window.setFrameAutosaveName("LanternPanel")
         let defaults = UserDefaults.standard
-        let visible = defaults.object(forKey: "dictionary") as? Bool ?? true
+        let visible = ReadingPreferences.initialSidebar()
         resize(window, dictionary: visible, restoring: defaults.bool(forKey: "dictionarySized"))
         defaults.set(true, forKey: "dictionarySized")
         window.makeKeyAndOrderFront(nil)
@@ -65,7 +65,9 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let width = min(area.width, max(minWidth, frame.width + change))
         frame.origin.x = min(area.maxX - width, max(area.minX, frame.maxX - width))
         frame.size.width = width
-        window.contentMinSize = NSSize(width: minWidth, height: window === panel ? 238 : 220)
+        let minHeight: CGFloat = window === panel ? 290 : 220
+        frame.size.height = max(minHeight, frame.height)
+        window.contentMinSize = NSSize(width: minWidth, height: minHeight)
         window.setFrame(frame, display: true)
     }
 
@@ -97,7 +99,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.sizingOptions = []
         window.contentView = host
         window.setFrameAutosaveName("LanternHistory")
-        resize(window, dictionary: UserDefaults.standard.bool(forKey: "reviewDictionary"), restoring: true)
+        resize(window, dictionary: ReadingPreferences.initialSidebar(detached: true), restoring: true)
         window.setFrame(window.constrainFrameRect(window.frame, to: panel.screen), display: false)
         window.makeKeyAndOrderFront(nil)
     }

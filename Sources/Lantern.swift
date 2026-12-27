@@ -34,7 +34,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 700)
         // AppKit restores an existing LanternPanel frame after this first-run default.
-        let height = min(530, max(290, screen.height - 64))
+        let height = min(420, max(290, screen.height - 64))
         let frame = NSRect(x: screen.maxX - 446, y: screen.midY - height / 2, width: 422, height: height)
         let window = NSPanel(contentRect: frame,
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel],
@@ -62,19 +62,6 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView = host
         window.setFrameAutosaveName("LanternPanel")
         let defaults = UserDefaults.standard
-        // Make room for a second sentence when upgrading from a single-caption
-        // default. Preserve customised sizes and all subsequent adjustments.
-        if !defaults.bool(forKey: "feedSized") {
-            let oldHeight = window.contentRect(forFrameRect: window.frame).height
-            if [332, 376].contains(oldHeight), oldHeight < height {
-                let top = window.frame.maxY
-                window.setContentSize(NSSize(width: window.frame.width, height: height))
-                var frame = window.frame
-                frame.origin.y = top - frame.height
-                window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: false)
-            }
-            defaults.set(true, forKey: "feedSized")
-        }
         let visible = ReadingPreferences.initialSidebar()
         resize(dictionary: visible, restoring: defaults.bool(forKey: "dictionarySized"))
         defaults.set(true, forKey: "dictionarySized")

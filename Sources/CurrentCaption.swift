@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// The parent keys this view by caption ID so each phrase starts at the top
+/// with its own text selection, reading notes and dictionary highlight.
+@MainActor
+struct CurrentCaption: View {
+    let line: HistoryLine
+    let scale: Double
+    let highlight: CaptionWord?
+    @Binding var revealed: UUID?
+    let preview: Bool
+    var delete: (UUID) -> Void
+
+    @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
+    @AppStorage("english") private var showEnglish = true
+
+    var body: some View {
+        let english = mode.englishVisible(enabled: showEnglish, caption: line.id, revealed: revealed)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "book.fill")
+                    if preview {
+                        Text("Example")
+                    } else {
+                        Text(line.timestamp, format: .dateTime.hour().minute().second())
+                            .monospacedDigit()
+                    }
+                    if english && line.caption.sourceLanguage == "ko" {
+                        Text("From Korean")
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(muted.opacity(0.10), in: Capsule())
+                            .help("The English line is translated from Korean audio.")
+                    }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(mint)
+                CaptionText(caption: line.caption, scale: scale, englishVisible: english,
+                            revealed: $revealed, highlight: highlight)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 14)
+            .background(mint.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(alignment: .leading) {
+                Capsule().fill(mint).frame(width: 3).padding(.vertical, 14)
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Copy caption") { copyCaption(line.caption, mode: mode, revealed: revealed) }
+                if !preview {
+                    Button("Remove caption", role: .destructive) { delete(line.id) }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+        }
+    }
+}

@@ -484,9 +484,8 @@ class Models:
         self.korean.detect(silence, None)
         self.speech.encode_english(silence)
 
-    def caption(self, audio, *, continuous, can_refine):
+    def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
         prior = self.language if continuous else None
-        start = monotonic()
         language, encoded = self.korean.detect(audio, prior)
         self.language = None
         # A translated line must never bias the next English transcription.
@@ -494,12 +493,12 @@ class Models:
         if language == "ko":
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine)
-        elif monotonic() - start >= REFINE_LAG / 4 or not can_refine():
-            # If detection alone used a quarter of the budget or audio is
-            # queued, transcribe the features we already have. Don't seed
-            # the next English prompt from a rushed reading.
+        elif not can_refine() and not finishing():
+            # Reuse features only for a live backlog. Keep beam search on
+            # this single pass, but never seed another prompt from it.
+            # On Stop there is no playback to catch, so use base.en below.
             self.speech.previous = None
-            readings = self.fast_english.decode(encoded, 1)
+            readings = self.fast_english.decode(encoded, 3)
             english = readings[0].text if readings else None
             if english and (HANGUL.search(english) or not re.search("[A-Za-z0-9]", english)):
                 return None
@@ -598,7 +597,8 @@ def run(models, fd):
                     and monotonic() - phrase.ended < REFINE_LAG)
 
         continuous = not dropped and previous_end is not None and phrase.started - previous_end < CONTEXT_GAP
-        caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine)
+        caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine,
+                                 finishing=eof.is_set)
         previous_end = phrase.ended if caption else None
         if caption:
             emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000))

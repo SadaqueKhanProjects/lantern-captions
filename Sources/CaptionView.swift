@@ -3,16 +3,10 @@ import SwiftUI
 let amber = Color(red: 1, green: 0.76, blue: 0.47)
 let muted = Color(red: 0.67, green: 0.72, blue: 0.75)
 let mint = Color(red: 0.43, green: 0.88, blue: 0.74)
-private let examples = [
-    Caption(english: "Can you give me a hand?", chinese: "你能帮我一下吗？",
-            pinyin: "Nǐ néng bāng wǒ yī xià ma?", lagMs: 0, literal: "Can you help me for a moment?"),
-    Caption(english: "It's a piece of cake.", chinese: "这太简单了！",
-            pinyin: "Zhè tài jiǎn dān le!", lagMs: 0, literal: "This is so easy!"),
-    Caption(english: "It's up to you.", chinese: "你决定吧。",
-            pinyin: "Nǐ jué dìng ba.", lagMs: 0, literal: "You decide.", sourceLanguage: "ko"),
-    Caption(english: "I'm running late.", chinese: "我快迟到了。",
-            pinyin: "Wǒ kuài chí dào le.", lagMs: 0, literal: "I'm about to be late.")
-].map { HistoryLine(caption: $0) }
+private let previewLine = HistoryLine(caption: Caption(
+    english: "I'm running late.", chinese: "我快迟到了。",
+    pinyin: "Wǒ kuài chí dào le.", lagMs: 0, literal: "I'm about to be late."
+))
 
 @MainActor
 struct CaptionView: View {
@@ -21,11 +15,6 @@ struct CaptionView: View {
     var resizeDictionary: (Bool) -> Void = { _ in }
     var preferencesStore = ReadingPreferences()
     @State private var revealed: UUID?
-    @State private var cursor = FeedCursor()
-    @State private var searching = false
-    @State private var query = ""
-    @FocusState private var searchFocused: Bool
-    @State private var confirmClear = false
     @AppStorage("pin") private var pinned = true
     @AppStorage("size") private var size = 1.0
     @AppStorage("english") private var showEnglish = true
@@ -36,66 +25,40 @@ struct CaptionView: View {
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
 
-    private var example: Bool { session.phase == .idle && session.lines.isEmpty }
-    private var reviewing: Bool { !session.active && !session.lines.isEmpty }
-    private var results: [HistoryLine] {
-        example ? examples : FeedCursor.filter(session.lines, query: query, mode: preferencesStore.mode)
-    }
+    private var example: Bool { session.phase == .idle && session.line == nil }
+    private var reviewing: Bool { !session.active && session.line != nil }
 
     var body: some View {
-        let lines = results
-        let focus = cursor.active(in: lines)?.caption
-        DictionaryLayout(caption: focus, visible: preferencesStore.sidebar()) { word in
-            panel(lines, focus: focus, word: word)
+        let line = example ? previewLine : session.line
+        DictionaryLayout(caption: line?.caption, visible: preferencesStore.sidebar()) { word in
+            panel(line, word: word)
         }
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
         .onAppear { pinWindow(pinned) }
         .onChange(of: preferencesStore.sidebar().wrappedValue) { _, value in resizeDictionary(value) }
-        .onChange(of: preferencesStore.mode) { _, mode in
-            revealed = nil
-            if mode == .immersion { query = "" }
-        }
+        .onChange(of: preferencesStore.mode) { _, _ in revealed = nil }
         .onChange(of: pinned) { _, value in pinWindow(value) }
-        .onChange(of: focus?.id) { _, id in
+        .onChange(of: line?.id) { _, _ in
+            copyTask?.cancel()
             copied = false
-            if revealed != id { revealed = nil }
-        }
-        .onChange(of: session.lines.count) { _, _ in
-            cursor.reconcile(in: lines)
-            if session.lines.isEmpty && searching { finishSearch() }
-        }
-        .onChange(of: session.phase) { _, phase in
-            if phase == .live {
-                confirmClear = false
-                finishSearch()
-            }
-        }
-        .onChange(of: query) { _, _ in cursor.latest() }
-        .alert("Clear all captions?", isPresented: $confirmClear) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear", role: .destructive) { session.clearHistory() }
-        } message: {
-            Text("This removes all sentences in the window. Listening settings won’t change.")
+            revealed = nil
         }
     }
 
-    private func panel(_ lines: [HistoryLine], focus: Caption?, word: CaptionWord?) -> some View {
+    private func panel(_ line: HistoryLine?, word: CaptionWord?) -> some View {
         VStack(spacing: 0) {
-            header(lines, focus: focus)
+            header
             ModeBar()
-            if searching { searchBar(lines.count) }
-            if !lines.isEmpty {
-                CaptionFeed(lines: lines, scale: size * 0.88, highlight: word,
-                            cursor: $cursor, revealed: $revealed, preview: example, delete: session.delete)
+            if let line {
+                CurrentCaption(line: line, scale: size * 0.88, highlight: word,
+                               revealed: $revealed, preview: example, delete: session.delete)
+                    .id(line.id)
                 if let issue = session.issue {
                     Text(issue).font(.callout).foregroundStyle(amber)
                         .lineLimit(2).padding(.horizontal, 18).help(issue)
                     if session.needsAccess { accessButton }
                 }
-            } else if searching && !query.isEmpty {
-                Text("No matching captions").foregroundStyle(muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let issue = session.issue {
                 problem(issue)
             } else {
@@ -108,41 +71,19 @@ struct CaptionView: View {
         }
     }
 
-    private func header(_ lines: [HistoryLine], focus: Caption?) -> some View {
+    private var header: some View {
         HStack(spacing: 3) {
-            if cursor.following {
-                Label(example ? "Preview" : "Captions", systemImage: "captions.bubble")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-            } else {
-                Button {
-                    cursor.latest()
-                } label: {
-                    Label("Latest", systemImage: "arrow.down.to.line")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 9).frame(height: 26)
-                        .foregroundStyle(mint).background(mint.opacity(0.12), in: Capsule())
-                }.buttonStyle(.plain).help("Jump to the latest caption and follow new speech")
-            }
+            Label(example ? "Preview" : "Current caption", systemImage: "captions.bubble")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
+                .lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            if lines.count > 1 {
-                tool("chevron.up", "Previous sentence") { cursor.move(-1, in: lines) }
-                    .disabled(focus?.id == lines.first?.id)
-                tool("chevron.down", "Next sentence") { cursor.move(1, in: lines) }
-                    .disabled(focus?.id == lines.last?.id)
-            }
-            if !session.lines.isEmpty {
-                tool("magnifyingglass", "Search captions", searching) {
-                    if searching { finishSearch() }
-                    else { searching = true; searchFocused = true }
-                }
-            }
             if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
-            if let focus, !example {
-                tool(copied ? "checkmark" : "doc.on.doc", "Copy selected caption") {
-                    copyCaption(focus, mode: preferencesStore.mode, revealed: revealed)
+            if let id = session.line?.id {
+                tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
+                    guard let caption = session.current, caption.id == id else { return }
+                    copyCaption(caption, mode: preferencesStore.mode, revealed: revealed)
                     copied = true
                     copyTask?.cancel()
                     copyTask = Task {
@@ -150,6 +91,7 @@ struct CaptionView: View {
                         if !Task.isCancelled { copied = false }
                     }
                 }
+                tool("trash", "Remove caption") { session.delete(id) }
             }
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
                 pinned.toggle()
@@ -159,22 +101,6 @@ struct CaptionView: View {
             }.popover(isPresented: $settings, arrowEdge: .bottom) { preferences }
         }
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 44)
-    }
-
-    private func searchBar(_ count: Int) -> some View {
-        HStack(spacing: 8) {
-            TextField(preferencesStore.mode == .immersion ? "Chinese or pinyin" : "English, Chinese or pinyin", text: $query)
-                .textFieldStyle(.roundedBorder).focused($searchFocused).onExitCommand { finishSearch() }
-            Text(String(count)).monospacedDigit().foregroundStyle(muted)
-            tool("xmark", "Close search") { finishSearch() }
-        }
-        .padding(.horizontal, 18).padding(.bottom, 5)
-    }
-
-    private func finishSearch() {
-        query = ""
-        searching = false
-        cursor.latest()
     }
 
     private var accessButton: some View {
@@ -227,13 +153,15 @@ struct CaptionView: View {
         if example { return "English or Korean" }
         if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
-        if session.phase == .live && !session.hasSound { return "Waiting for audio" }
+        if session.phase == .live {
+            return session.hasSound ? "Latest caption only" : "Waiting for audio"
+        }
         return "Clears on quit or in 24h"
     }
 
     private var listeningAction: (title: String, help: String) {
-        if session.active { return ("Stop", "Stop listening and keep captions for review.") }
-        if reviewing { return ("New session", "Clear these captions when the new session starts listening.") }
+        if session.active { return ("Stop", "Stop listening and keep the last caption for review.") }
+        if reviewing { return ("New session", "Clear the last caption when the new session starts listening.") }
         return ("Start listening", "Listen to all Mac playback. No microphone or screen images.")
     }
 
@@ -249,7 +177,6 @@ struct CaptionView: View {
             }.lineLimit(1)
             Spacer(minLength: 0)
             Button {
-                if example { cursor.latest() }
                 session.toggle()
             } label: {
                 HStack(spacing: 7) {
@@ -291,18 +218,15 @@ struct CaptionView: View {
             Text("Background opacity").font(.subheadline)
             Slider(value: $opacity, in: 0.4...1).accessibilityLabel("Background opacity")
             Divider()
-            Label("Temporary captions", systemImage: "clock").font(.headline)
+            Label("Latest caption only", systemImage: "clock").font(.headline)
             if session.migrationFailed {
                 Text("Some older transcript files couldn’t be cleared.").font(.caption).foregroundStyle(amber)
             }
-            if !session.lines.isEmpty {
-                Button("Clear all captions…") { settings = false; confirmClear = true }
-            }
-            Text("Stop to review. Captions clear when a new session starts, when you quit or after 24 hours, whichever comes first.")
+            Text("Each caption replaces the previous one. Stop keeps the last caption until a new session starts, you quit or the caption reaches 24 hours, whichever comes first.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Every hour, confirm within 60 seconds to keep listening.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Lantern hears playback from all Mac apps. Audio stays in memory.")
+            Text("Lantern hears playback from all Mac apps. Audio and captions stay in memory.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 218).padding(18).tint(amber)

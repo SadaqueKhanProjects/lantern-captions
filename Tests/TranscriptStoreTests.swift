@@ -71,7 +71,6 @@ enum TranscriptStoreTests {
         let restored = try store.read(saved)
         precondition(restored.map(\.caption.literal) == [nil, explained.literal, nil, "Quoted [00:00:00] 文字"])
         precondition(restored[3].caption.english == "Literal: a quote.")
-        precondition(restored.filter { $0.matches("ABOUT TO") }.map(\.offset) == [1])
         try store.delete(saved)
         let empty = try store.list()
         precondition(empty.isEmpty)
@@ -98,11 +97,11 @@ enum TranscriptStoreTests {
             let lines = offsets.map { HistoryLine(offset: $0, caption: caption) }
             return try store.save(id: UUID(), started: now.addingTimeInterval(-age), lines: lines)!
         }
-        func migrate() -> (sessions: [(id: UUID, started: Date, lines: [HistoryLine])], failed: Bool) {
+        func migrate() -> (line: HistoryLine?, failed: Bool) {
             store.migrateLegacy(now: now, lifetime: day)
         }
         let missing = migrate()
-        precondition(missing.sessions.isEmpty && !missing.failed && !manager.fileExists(atPath: folder.path))
+        precondition(missing.line == nil && !missing.failed && !manager.fileExists(atPath: folder.path))
         let partial = try fixture(age: day + 10, offsets: [0, 10, 11, 100])
         let recent = try fixture(age: 30, offsets: [0, 29, 32, 999])
         let expired = try fixture(age: day)
@@ -111,14 +110,19 @@ enum TranscriptStoreTests {
         let otherText = folder.appendingPathComponent("2026-05-17_01-20-15.000Z_\(UUID().uuidString).txt")
         try Data("Unrelated text".utf8).write(to: otherText)
         let first = migrate()
-        precondition(!first.failed && first.sessions.map(\.id) == [recent.id, partial.id])
-        precondition(first.sessions[0].started == recent.started && first.sessions[0].lines.map(\.offset) == [0, 29, 30])
-        precondition(first.sessions[1].lines.map(\.offset) == [11, 100])
-        precondition(first.sessions[1].lines.first?.caption.literal == "You decide.")
+        precondition(!first.failed && first.line?.offset == 30 && first.line?.timestamp == now)
+        precondition(first.line?.caption.literal == "You decide.")
         for item in [recent, partial, expired] { precondition(!manager.fileExists(atPath: item.url.path)) }
         let repeated = migrate()
-        precondition(repeated.sessions.isEmpty && !repeated.failed)
+        precondition(repeated.line == nil && !repeated.failed)
         precondition(manager.fileExists(atPath: unrelated.path) && manager.fileExists(atPath: otherText.path))
+
+        _ = try fixture(age: day)
+        precondition(migrate().line == nil)
+        _ = try fixture(age: day + 10, offsets: [0, 10, 11, 100])
+        let withinDay = migrate()
+        precondition(withinDay.line?.offset == 100)
+        precondition(withinDay.line!.recorded.duration(to: .now) >= .seconds(day - 90))
 
         // An unsafe candidate must neither block other sessions nor be deleted.
         let future = try fixture(age: -60)
@@ -142,7 +146,7 @@ enum TranscriptStoreTests {
         try manager.createSymbolicLink(at: folderLink, withDestinationURL: folder)
         precondition(TranscriptStore(directory: folderLink).migrateLegacy(now: now, lifetime: day).failed)
         let mixed = migrate()
-        precondition(mixed.failed && mixed.sessions.map(\.id) == [valid.id])
+        precondition(mixed.failed && mixed.line?.timestamp == valid.started)
         precondition(!manager.fileExists(atPath: valid.url.path))
         for item in [future, offsetsAhead, malformed, truncated, nonPrivate, edited, hardLink, alias] {
             precondition(manager.fileExists(atPath: item.url.path))
@@ -180,9 +184,6 @@ enum TranscriptStoreTests {
         precondition(perms?.intValue == 0o600)
         let restored = try store.read(saved)
         precondition(restored.count == 1200 && restored[1000].timecode == "101:56:40")
-        precondition(restored[0].matches("WO men") && restored[0].matches("jīn tiān"))
-        precondition(restored[0].matches("哪儿") && restored[0].matches("TODAY"))
-        precondition(!restored[0].matches("tomorrow"))
         for (line, original) in zip(restored, lines) {
             precondition(line.offset == original.offset && line.caption.pinyin == original.caption.pinyin)
             precondition(line.caption.chinese == original.caption.chinese && line.caption.english == original.caption.english)
@@ -243,6 +244,6 @@ enum TranscriptStoreTests {
         }
         let contents = try manager.contentsOfDirectory(atPath: folder.path)
         precondition(!contents.contains { $0.hasSuffix(".tmp") })
-        print("Legacy migration passed age boundaries, private files, invalid data and links, 1,200-line round trip and search")
+        print("Legacy migration passed age boundaries, private files, invalid data and links, 1,200-line round trip and latest caption only")
     }
 }

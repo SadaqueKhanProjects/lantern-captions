@@ -29,7 +29,7 @@ final class Session: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
-    @Published private(set) var lines: [HistoryLine] = []
+    @Published private(set) var line: HistoryLine?
     @Published private(set) var issue: String?
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
@@ -54,7 +54,7 @@ final class Session: ObservableObject {
     private var checkInTask: Task<Void, Never>?
 
     var active: Bool { worker != nil }
-    var current: Caption? { lines.last?.caption }
+    var current: Caption? { line?.caption }
 
     init(store: TranscriptStore = TranscriptStore(), lifetime: TimeInterval = 24 * 60 * 60,
          timing: ListeningLimit.Timing = .init(),
@@ -64,32 +64,30 @@ final class Session: ObservableObject {
         self.lifetime = .seconds(lifetime)
         self.makeEngine = makeEngine
         self.makeSource = makeSource
-        // Legacy files can overlap. Merge by caption time, not by file order.
         let migrated = store.migrateLegacy(now: Date(), lifetime: lifetime)
         migrationFailed = migrated.failed
-        lines = migrated.sessions.flatMap(\.lines).sorted { $0.timestamp < $1.timestamp }
+        line = migrated.line
         expireHistory()
     }
 
     deinit { expiryTask?.cancel() }
 
     func delete(_ id: UUID) {
-        guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
-        lines.remove(at: index)
-        if index == 0 { scheduleExpiry() }
+        // The user may still have a menu open for a caption that was replaced.
+        guard line?.id == id else { return }
+        clearHistory()
     }
 
     func clearHistory() {
         expiryTask?.cancel()
         expiryTask = nil
-        lines.removeAll()
+        line = nil
     }
 
-    // The oldest caption expires first, even when playback is paused.
     private func scheduleExpiry() {
         expiryTask?.cancel()
-        guard let oldest = lines.first?.recorded else { expiryTask = nil; return }
-        let due = oldest + lifetime
+        guard let recorded = line?.recorded else { expiryTask = nil; return }
+        let due = recorded + lifetime
         expiryTask = Task { [weak self] in
             try? await ContinuousClock().sleep(until: due)
             if !Task.isCancelled { self?.expireHistory() }
@@ -97,9 +95,10 @@ final class Session: ObservableObject {
     }
 
     func expireHistory() {
-        let cutoff = ContinuousClock.now - lifetime
-        let expired = lines.prefix { $0.recorded <= cutoff }.count
-        if expired > 0 { lines.removeFirst(expired) }
+        if let line, line.recorded + lifetime <= ContinuousClock.now {
+            clearHistory()
+            return
+        }
         scheduleExpiry()
     }
 
@@ -145,14 +144,14 @@ final class Session: ObservableObject {
             capture = source
             let id = sessionID
             Task { await listen(to: source, worker: worker, id: id) }
-        case .caption(let line):
+        case .caption(let caption):
             guard phase == .live || phase == .finishing else { return }
             // Show when the phrase was spoken. Variable recognition latency
             // must not move a caption behind an earlier one or before capture.
-            let spoken = Date().addingTimeInterval(-Double(max(0, line.lagMs)) / 1000)
-            let timestamp = max(started, lines.last?.timestamp ?? started, spoken)
-            lines.append(HistoryLine(caption: line, timestamp: timestamp))
-            if lines.count == 1 { scheduleExpiry() }
+            let spoken = Date().addingTimeInterval(-Double(max(0, caption.lagMs)) / 1000)
+            let timestamp = max(started, line?.timestamp ?? started, spoken)
+            line = HistoryLine(caption: caption, timestamp: timestamp)
+            scheduleExpiry()
         case .finished:
             complete()
         case .error(let message):
@@ -198,7 +197,7 @@ final class Session: ObservableObject {
                 }
             })
             guard sessionID == id, phase == .requesting else { await source.stop(); return }
-            // Keep the stopped session available through model loading and
+            // Keep the last caption available through model loading and
             // permission prompts. Only a successful capture replaces it.
             clearHistory()
             started = Date()
@@ -287,7 +286,7 @@ final class Session: ObservableObject {
         timeout = Task {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled, id == sessionID, phase == .finishing {
-                fail("The final phrase timed out. Earlier captions are still in the feed.")
+                fail("The final phrase timed out.")
             }
         }
         Task {

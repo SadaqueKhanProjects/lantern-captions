@@ -66,17 +66,6 @@ enum SessionTests {
         precondition(!gate.forward(now: start) { preconditionFailure() })
     }
 
-    // Keep collection transforms synchronous. On Sonoma under Rosetta,
-    // map/filter inside these async test methods can stall the test runner.
-    static func identifiers(_ lines: [HistoryLine]) -> [UUID] {
-        lines.map(\.id)
-    }
-
-    static func sampleFeed() -> (captions: [Caption], ids: [UUID]) {
-        let captions = (0..<121).map { line($0) }
-        return (captions, captions.map(\.id))
-    }
-
     static func checkInFlow(store: TranscriptStore) async throws {
         var engine: TestEngine!
         let source = TestSource()
@@ -107,10 +96,10 @@ enum SessionTests {
         precondition(session.checkIn == nil && engine.packets == 1)
         try await wait { !session.active }
         precondition(!session.stoppedForInactivity && source.stops == 1 && engine.finishCount == 1)
-        precondition(identifiers(session.lines) == [beforeRenewal.id])
+        precondition(session.line?.id == beforeRenewal.id)
         session.toggle()
         try await wait { session.checkIn != nil }
-        precondition(session.lines.isEmpty)
+        precondition(session.line == nil)
         session.respond(to: second, keepListening: true)
         previousSend?(Data())
         precondition(engine.packets == 0)
@@ -118,33 +107,33 @@ enum SessionTests {
         try await wait { !session.active }
         precondition(session.stoppedForInactivity && session.checkIn == nil && source.stops == 2)
         precondition(session.current?.english == "Thanks #45" && engine.finishCount == 1)
-        precondition(identifiers(session.lines) == [engine.final!.id])
+        precondition(session.line?.id == engine.final!.id)
         session.toggle()
         try await wait { session.checkIn != nil }
-        precondition(!session.stoppedForInactivity && session.lines.isEmpty)
+        precondition(!session.stoppedForInactivity && session.line == nil)
         source.interrupt?("Interrupted")
         try await wait { !session.active }
-        precondition(session.checkIn == nil && source.stops == 3 && session.lines.isEmpty)
+        precondition(session.checkIn == nil && source.stops == 3 && session.line == nil)
         print("Hourly deadline, renewal, audio cutoff, interruption and unattended stop passed")
     }
 
     static func checkUnsuccessfulStarts(_ session: Session, source: TestSource,
                                         engine: () -> TestEngine) async throws {
-        let retained = identifiers(session.lines)
-        precondition(!retained.isEmpty)
+        let retained = session.line?.id
+        precondition(retained != nil)
         session.toggle()
-        precondition(session.phase == .loading && identifiers(session.lines) == retained)
+        precondition(session.phase == .loading && session.line?.id == retained)
         session.stop()
-        precondition(!session.active && identifiers(session.lines) == retained)
+        precondition(!session.active && session.line?.id == retained)
 
         source.pauseConnection = true
         session.toggle()
         try await wait { source.pending != nil }
-        precondition(session.phase == .requesting && identifiers(session.lines) == retained)
+        precondition(session.phase == .requesting && session.line?.id == retained)
         engine().emit(.caption(line(998)))
         source.interrupt?("Connection failed")
         try await wait { !session.active }
-        precondition(session.issue == "Connection failed" && identifiers(session.lines) == retained)
+        precondition(session.issue == "Connection failed" && session.line?.id == retained)
         source.pauseConnection = false
         source.pending?.resume()
         source.pending = nil
@@ -166,68 +155,65 @@ enum SessionTests {
             return engine
         }, makeSource: { source })
 
-        precondition(session.lines.isEmpty && !session.migrationFailed)
+        precondition(session.line == nil && !session.migrationFailed)
         let started = Date()
         session.toggle()
         try await wait { session.phase == .live }
-        let (captions, ids) = sampleFeed()
-        for caption in captions.dropLast() { engine.emit(.caption(caption)) }
-        try await wait { session.lines.count == 120 }
-        let liveIDs = identifiers(session.lines)
-        precondition(liveIDs == Array(ids.dropLast()))
-        precondition(session.lines.first!.timestamp >= started)
-        engine.final = captions.last
+        let initial = line(0)
+        engine.emit(.caption(initial))
+        try await wait { session.line?.id == initial.id }
+        precondition(session.line!.timestamp >= started)
+        for n in 1..<120 { engine.emit(.caption(line(n))) }
+        try await wait { session.current?.english == "Thanks #119" }
+        session.delete(initial.id)
+        precondition(session.current?.english == "Thanks #119")
+        engine.final = line(120)
         session.stop()
         var quitReady = false
         session.stop { quitReady = true }
         try await wait { quitReady }
         precondition(!session.active && engine.finishCount == 1)
         let previous = engine!
-        precondition(identifiers(session.lines) == ids && session.current?.id == ids.last)
+        precondition(session.line?.id == previous.final?.id && session.current?.english == "Thanks #120")
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
         let reopened = Session(store: store)
-        precondition(reopened.lines.isEmpty && reopened.current == nil)
+        precondition(reopened.line == nil && reopened.current == nil)
 
-        session.delete(ids[50])
-        session.delete(ids[50])
-        var remaining = ids
-        remaining.remove(at: 50)
-        precondition(identifiers(session.lines) == remaining && session.current?.id == ids.last)
         try await checkUnsuccessfulStarts(session, source: source) { engine }
 
         session.toggle()
         try await wait { session.phase == .live }
-        precondition(session.lines.isEmpty && session.current == nil && session.issue == nil)
+        precondition(session.line == nil && session.current == nil && session.issue == nil)
         previous.emit(.caption(line(999)))
         previous.emit(.finished)
         let next = line(222, lagMs: 0)
         engine.emit(.caption(next))
         try await wait { session.current?.id == next.id }
-        precondition(session.active && identifiers(session.lines) == [next.id])
+        precondition(session.active && session.line?.id == next.id)
         session.clearHistory()
-        precondition(session.phase == .live && session.lines.isEmpty && session.current == nil)
+        precondition(session.phase == .live && session.line == nil && session.current == nil)
         try await Task.sleep(for: .milliseconds(200))
         let spoken = line(333, lagMs: 100)
         let earliest = Date().addingTimeInterval(-0.1)
         engine.emit(.caption(spoken))
         try await wait { session.current?.id == spoken.id }
-        let timestamp = session.lines[0].timestamp
+        let timestamp = session.line!.timestamp
         precondition(timestamp >= earliest && timestamp <= Date().addingTimeInterval(-0.1))
         engine.final = line(444, lagMs: 5000)
         source.interrupt?("Capture ended")
         try await wait { !session.active }
         precondition(session.issue == "Capture ended" && engine.finishCount == 1)
-        precondition(identifiers(session.lines) == [spoken.id, engine.final!.id])
-        precondition(session.lines.last!.timestamp == timestamp)
+        precondition(session.line?.id == engine.final!.id)
+        precondition(session.line!.timestamp == timestamp)
         session.delete(spoken.id)
-        precondition(session.lines.count == 1 && session.current?.id == engine.final!.id)
-        session.clearHistory()
-        precondition(session.lines.isEmpty && session.current == nil)
+        precondition(session.current?.id == engine.final!.id)
+        session.delete(engine.final!.id)
+        precondition(session.line == nil && session.current == nil)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
 
         try await checkExpiry(store: store)
-        try checkLegacyFeed(store: store)
-        print("Stopped review, failed and cancelled starts, fresh sessions, timestamps, final caption, deletion and expiry passed")
+        try checkLegacyCaption(store: store)
+        print("Latest-only retention, stopped review, failed and cancelled starts, fresh sessions, timestamps, final caption, deletion and expiry passed")
     }
 
     static func checkExpiry(store: TranscriptStore) async throws {
@@ -239,21 +225,22 @@ enum SessionTests {
         session.toggle()
         try await wait { session.phase == .live }
         engine.emit(.caption(line(1)))
-        try await wait { session.lines.count == 1 }
+        try await wait { session.current?.english == "Thanks #1" }
         try await Task.sleep(for: .milliseconds(400))
         engine.emit(.caption(line(2)))
-        try await wait { session.lines.count == 2 }
-        try await wait { session.lines.count == 1 }
+        try await wait { session.current?.english == "Thanks #2" }
+        // The first caption's deadline must not delete its replacement.
+        try await Task.sleep(for: .milliseconds(460))
         precondition(session.active && session.current?.english == "Thanks #2")
         session.stop()
         try await wait { !session.active }
-        precondition(session.lines.count == 1)
-        try await wait { session.lines.isEmpty }
+        precondition(session.current?.english == "Thanks #2")
+        try await wait { session.line == nil }
         precondition(session.current == nil)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
     }
 
-    static func checkLegacyFeed(store: TranscriptStore) throws {
+    static func checkLegacyCaption(store: TranscriptStore) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: store.directory, withIntermediateDirectories: true)
         let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 120)
@@ -268,9 +255,11 @@ enum SessionTests {
         try fixture(after: 50, body: "Broken")
         let session = Session(store: store)
         precondition(session.migrationFailed)
-        precondition(session.lines.map(\.caption.english) == ["One", "Two", "Three", "Four"])
-        precondition(session.lines.map(\.timestamp) == [0, 30, 70, 90].map { start.addingTimeInterval($0) })
-        precondition(session.lines[0].recorded.duration(to: .now) >= .seconds(120))
+        precondition(session.line?.timestamp == start.addingTimeInterval(90))
+        precondition(session.line!.recorded.duration(to: .now) >= .seconds(30))
         precondition(session.current?.english == "Four")
+        session.clearHistory()
+        precondition(session.current == nil)
+        precondition(Session(store: store).current == nil)
     }
 }

@@ -25,25 +25,26 @@ def fake_models():
 
 
 class BilingualTests(unittest.TestCase):
-    def test_slow_detection_or_backlog_reuses_the_exact_multilingual_encoding(self):
-        for elapsed, available in [(0.5, True), (0.1, False)]:
+    def test_only_a_live_backlog_reuses_the_multilingual_encoding(self):
+        for available, stopping in [(True, False), (False, False), (False, True)]:
             model = fake_models()
             model.language = "en"
             model.speech.previous = Reading("Please sit down.", -0.1)
             encoded = object()
             model.korean.detect.return_value = "en", encoded
             model.fast_english.decode.return_value = [Reading("Thank you very much.", -0.1)]
-            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
-                line = model.caption(None, continuous=True, can_refine=lambda: available)
-            model.fast_english.decode.assert_called_once_with(encoded, 1)
-            model.speech.recognize.assert_not_called()
-            self.assertIsNone(model.speech.previous)
-            self.assertEqual((line["sourceLanguage"], line["chinese"]), ("en", "太感谢你了！"))
             model.speech.recognize.return_value = "Thank you very much."
-            with patch("engine.worker.monotonic", side_effect=[0, 0.1]):
-                model.caption(None, continuous=True, can_refine=lambda: True)
-            model.speech.recognize.assert_called_once()
-            model.fast_english.decode.assert_called_once()
+            with patch("engine.worker.monotonic", side_effect=[0, 0.5]):
+                line = model.caption(None, continuous=True, can_refine=lambda: available,
+                                     finishing=lambda: stopping)
+            self.assertEqual((line["sourceLanguage"], line["chinese"]), ("en", "太感谢你了！"))
+            if available or stopping:
+                model.speech.recognize.assert_called_once()
+                model.fast_english.decode.assert_not_called()
+            else:
+                model.fast_english.decode.assert_called_once_with(encoded, 3)
+                model.speech.recognize.assert_not_called()
+                self.assertIsNone(model.speech.previous)
 
     def test_no_caption_or_context_from_invalid_fast_readings(self):
         for readings in [[], [Reading("영어 hi", -0.1)], [Reading("...", -0.1)]]:
@@ -456,6 +457,7 @@ class StreamTests(unittest.TestCase):
             with patch("engine.worker.monotonic", side_effect=[1.0, 1.1, 5.1, 5.1]), \
                     patch("engine.worker.emit") as emit:
                 run(models, read_fd)
+            self.assertTrue(models.caption.call_args.kwargs["finishing"]())
             self.assertEqual(emit.call_args_list, [
                 call("ready"), call("caption", english="Last words", lagMs=4000),
             ])

@@ -17,6 +17,8 @@ protocol SpeechEngine: AnyObject {
 extension CaptionWorker: SpeechEngine {}
 extension SystemAudio: PlaybackSource {}
 
+/// Owns one worker and one audio source per listening attempt. All callbacks
+/// returning to the main actor must still belong to the current session ID.
 @MainActor
 final class Session: ObservableObject {
     enum Phase: String {
@@ -51,6 +53,7 @@ final class Session: ObservableObject {
     private var warningTask: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var quiet: Task<Void, Never>?
+    private var soundUntil = ContinuousClock.now
     private var onStopped: (() -> Void)?
     private let timing: ListeningLimit.Timing
     private var limit: ListeningLimit?
@@ -74,6 +77,8 @@ final class Session: ObservableObject {
     }
 
     deinit { expiryTask?.cancel() }
+
+    // MARK: - Retention and export
 
     func delete(_ id: UUID) {
         // The user may still have a menu open for a caption that was replaced.
@@ -140,6 +145,8 @@ final class Session: ObservableObject {
         scheduleExpiry()
     }
 
+    // MARK: - Startup and worker events
+
     func toggle() {
         guard !exporting else { return }
         if active { stop() } else { start() }
@@ -175,38 +182,49 @@ final class Session: ObservableObject {
 
     private func receive(_ event: WorkerEvent) {
         switch event {
-        case .ready:
-            timeout?.cancel()
-            guard let worker, phase == .loading else { return }
-            phase = .requesting
-            let source = makeSource()
-            capture = source
-            let id = sessionID
-            Task { await listen(to: source, worker: worker, id: id) }
-        case .caption(let caption):
-            guard phase == .live || phase == .finishing else { return }
-            // Show when the phrase was spoken. Variable recognition latency
-            // must not move a caption behind an earlier one or before capture.
-            let spoken = Date().addingTimeInterval(-Double(max(0, caption.lagMs)) / 1000)
-            let timestamp = max(started, line?.timestamp ?? started, spoken)
-            let incoming = HistoryLine(caption: caption, timestamp: timestamp)
-            review.append(incoming)
-            line = incoming
-            if review.entries.count == 1 { scheduleExpiry() }
-        case .finished:
-            complete()
-        case .error(let message):
-            fail(message)
-        case .warning(let message):
-            if phase == .live || phase == .finishing { review.notice(message) }
-            if warning != nil { return }
-            warning = message
-            warningTask = Task {
-                try? await Task.sleep(for: .seconds(4))
-                if !Task.isCancelled { warning = nil }
-            }
+        case .ready: requestCapture()
+        case .caption(let caption): display(caption)
+        case .warning(let message): showWarning(message)
+        case .error(let message): fail(message)
+        case .finished: complete()
         }
     }
+
+    private func requestCapture() {
+        guard let worker, phase == .loading else { return }
+        // A delayed ready event must never cancel the final phrase timeout.
+        timeout?.cancel()
+        phase = .requesting
+        let source = makeSource()
+        capture = source
+        let id = sessionID
+        Task { await listen(to: source, worker: worker, id: id) }
+    }
+
+    private func display(_ caption: Caption) {
+        guard phase == .live || phase == .finishing else { return }
+        // Show when the phrase was spoken. Variable recognition latency
+        // must not move a caption behind an earlier one or before capture.
+        let spoken = Date().addingTimeInterval(-Double(max(0, caption.lagMs)) / 1000)
+        let timestamp = max(started, line?.timestamp ?? started, spoken)
+        let incoming = HistoryLine(caption: caption, timestamp: timestamp)
+        review.append(incoming)
+        line = incoming
+        if review.entries.count == 1 { scheduleExpiry() }
+    }
+
+    private func showWarning(_ message: String) {
+        // The banner is throttled, but an opted-in review counts every notice.
+        if phase == .live || phase == .finishing { review.notice(message) }
+        if warning != nil { return }
+        warning = message
+        warningTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { warning = nil }
+        }
+    }
+
+    // MARK: - Capture and listening limits
 
     private func listen(to source: PlaybackSource, worker: SpeechEngine, id: UUID) async {
         guard sessionID == id, phase == .requesting else { return }
@@ -304,13 +322,22 @@ final class Session: ObservableObject {
     }
 
     private func showSound() {
-        if !hasSound { hasSound = true }
-        quiet?.cancel()
-        quiet = Task {
-            try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { hasSound = false }
+        // Audio level updates arrive up to five times a second. Extend one
+        // deadline during continuous speech instead of replacing the task.
+        soundUntil = .now + .seconds(1)
+        guard !hasSound else { return }
+        hasSound = true
+        quiet = Task { [weak self] in
+            let clock = ContinuousClock()
+            while let deadline = self?.soundUntil, clock.now < deadline {
+                do { try await clock.sleep(until: deadline) }
+                catch { return }
+            }
+            if !Task.isCancelled { self?.hasSound = false }
         }
     }
+
+    // MARK: - Stop, drain and cleanup
 
     private func fail(_ message: String, reason: ReviewBuffer.End = .workerError) {
         issue = message

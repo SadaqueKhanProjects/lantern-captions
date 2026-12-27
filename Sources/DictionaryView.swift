@@ -2,25 +2,36 @@ import SwiftUI
 
 let dictionaryWidth: CGFloat = 230
 
-/// Highlight a word only while the dictionary still shows its caption.
+/// Share one lookup between the sidebar and the word order note. The parent
+/// supplies nil when neither is visible, so there is no cross-caption cache.
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
-    @ViewBuilder var content: (CaptionWord?) -> Content
+    @ViewBuilder var content: (CaptionWord?, String?) -> Content
+    @State private var study: CaptionStudy?
     @State private var selection: CaptionWord?
     @State private var selectionID: UUID?
 
     var body: some View {
+        // A new caption can be drawn before SwiftUI cancels the previous task.
+        let current = study?.matching(caption?.id)
         HStack(spacing: 0) {
             if visible {
-                DictionaryView(caption: caption, visible: $visible, selected: $selection)
+                DictionaryView(hasCaption: caption != nil, study: current,
+                               visible: $visible, selected: $selection)
                     .id(caption?.id)
                     .frame(width: dictionaryWidth)
                     .background(Color.black.opacity(0.18))
                     .overlay(alignment: .trailing) { Divider() }
             }
-            content(visible && selectionID == caption?.id ? selection : nil)
+            content(visible && selectionID == caption?.id ? selection : nil, current?.order)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: caption?.id) {
+            study = nil
+            guard let caption else { return }
+            let result = await CaptionStudy(caption: caption)
+            if !Task.isCancelled { study = result }
         }
         .onChange(of: caption?.id, initial: true) { _, id in
             selection = nil
@@ -31,12 +42,12 @@ struct DictionaryLayout<Content: View>: View {
 }
 
 private struct DictionaryView: View {
-    let caption: Caption?
+    let hasCaption: Bool
+    let study: CaptionStudy?
     @Binding var visible: Bool
     @Binding var selected: CaptionWord?
-    @State private var words: [CaptionWord]?
+    private var words: [CaptionWord]? { study?.words }
     @State private var hovered: Int?
-    @State private var failed = false
     @AppStorage("size") private var size = 1.0
 
     var body: some View {
@@ -52,9 +63,9 @@ private struct DictionaryView: View {
             }
             .frame(height: 48).padding(.leading, 16).padding(.trailing, 10)
             Divider()
-            if caption == nil {
+            if !hasCaption {
                 hint("Word meanings will appear here with the caption.")
-            } else if failed {
+            } else if study != nil && words == nil {
                 hint("Dictionary unavailable. Reinstall Lantern to restore it.")
             } else if let words {
                 if words.isEmpty {
@@ -83,15 +94,6 @@ private struct DictionaryView: View {
                 Divider()
                 Text(selected == nil ? "Select a word to highlight it" : "Select again to clear")
                     .font(.system(size: 11)).foregroundStyle(muted).frame(height: 30)
-            }
-        }
-        .task {
-            guard let caption else { return }
-            do {
-                let items = try await MandarinDictionary.shared.words(for: caption)
-                if !Task.isCancelled { words = items }
-            } catch {
-                if !Task.isCancelled { failed = true }
             }
         }
     }

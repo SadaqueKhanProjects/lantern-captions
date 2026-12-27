@@ -7,6 +7,7 @@ struct CurrentCaption: View {
     let line: HistoryLine
     let scale: Double
     let highlight: CaptionWord?
+    let order: String?
     @Binding var revealed: UUID?
     let preview: Bool
     var delete: (UUID) -> Void
@@ -37,7 +38,7 @@ struct CurrentCaption: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(mint)
                 CaptionText(caption: line.caption, scale: scale, englishVisible: english,
-                            revealed: $revealed, highlight: highlight)
+                            revealed: $revealed, highlight: highlight, order: order)
             }
             .padding(.horizontal, 13).padding(.vertical, 14)
             .background(mint.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))

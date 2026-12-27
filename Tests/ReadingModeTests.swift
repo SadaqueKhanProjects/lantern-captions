@@ -38,6 +38,13 @@ enum ReadingModeTests {
                             pinyin: "Wǒ kuài chí dào le。", lagMs: 200, literal: "I'm about to be late.")
         let next = Caption(english: "It's up to you.", chinese: "你决定吧。",
                            pinyin: "Nǐ jué dìng ba。", lagMs: 200)
+        for sidebar in [true, false] {
+            for english in [true, false] {
+                precondition(ReadingMode.learning.needsDictionary(sidebar: sidebar, english: english) == (sidebar || english))
+                precondition(ReadingMode.natural.needsDictionary(sidebar: sidebar, english: english) == sidebar)
+                precondition(!ReadingMode.immersion.needsDictionary(sidebar: sidebar, english: english))
+            }
+        }
         let mode = ReadingMode.immersion
         precondition(ReadingMode.initial == .learning)
         precondition(!mode.dictionaryVisible(learning: true, natural: true))

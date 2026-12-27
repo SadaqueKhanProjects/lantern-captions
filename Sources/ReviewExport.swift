@@ -61,27 +61,36 @@ enum ReviewExport {
         guard let end = review.end, let duration = review.captureDurationMs,
               !review.entries.isEmpty else { throw Failure.unavailable }
         var rows: [Row] = []
+        rows.reserveCapacity(review.entries.count)
         var languages: [String: Int] = [:]
+        var flaggedLines: [Int] = []
+        var maxLag = Int.min
+        var unavailable = 0
         for entry in review.entries {
             try Task.checkCancellation()
             let caption = entry.line.caption
             let received = review.milliseconds(at: entry.line.recorded)
             let until = min(duration, max(0, received - max(0, caption.lagMs)))
             let start = caption.speechDurationMs.map { max(0, until - max(0, $0)) }
-            let words = try? await dictionary.words(for: caption)
-            let glosses = words?.map { Word(chinese: $0.characters, pinyin: $0.pinyin, meaning: $0.meanings.first) }
+            let study = await CaptionStudy(caption: caption, dictionary: dictionary)
+            // Missing dictionary data is recoverable. Cancellation must still
+            // interrupt the last lookup before encoding a long review.
+            try Task.checkCancellation()
+            let glosses = study.words?.map { Word(chinese: $0.characters, pinyin: $0.pinyin, meaning: $0.meanings.first) }
+            if entry.flagged { flaggedLines.append(entry.number) }
+            if study.words == nil { unavailable += 1 }
+            maxLag = max(maxLag, caption.lagMs)
             languages[caption.sourceLanguage ?? "unknown", default: 0] += 1
             rows.append(Row(line: entry.number, flagged: entry.flagged, receivedMs: received,
                             estimatedStartMs: start, estimatedEndMs: until, output: caption,
-                            wordOrder: words.flatMap(StudyGloss.wordOrder), words: glosses))
+                            wordOrder: study.order, words: glosses))
         }
 
         let summary = Summary(emitted: review.emitted, retained: rows.count,
                               replaced: review.emitted - rows.count - review.removed - review.expired,
                               removed: review.removed, expired: review.expired,
-                              flaggedLines: rows.filter(\.flagged).map(\.line), languages: languages,
-                              maxLagMs: rows.map(\.output.lagMs).max() ?? 0,
-                              dictionaryUnavailableLines: rows.filter { $0.words == nil }.count)
+                              flaggedLines: flaggedLines, languages: languages,
+                              maxLagMs: maxLag, dictionaryUnavailableLines: unavailable)
         let document = Document(scope: review.wholeSession ? "session" : "lastCaption", endReason: end,
                                 captureDurationMs: duration, summary: summary, alerts: review.alerts, captions: rows)
         let encoder = JSONEncoder()

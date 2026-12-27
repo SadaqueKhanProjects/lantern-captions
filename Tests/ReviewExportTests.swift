@@ -38,6 +38,14 @@ enum ReviewExportTests {
             preconditionFailure("Cannot export while draining")
         } catch ReviewExport.Failure.unavailable {}
         review.finish(.stopped)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ReviewExport.data(for: review, dictionary: missing)
+        }
+        do {
+            _ = try await cancelled.value
+            preconditionFailure("Cancelled exports must not produce a file payload")
+        } catch is CancellationError {}
         let data = try await ReviewExport.data(for: review, dictionary: missing)
         let text = String(decoding: data, as: UTF8.self)
         for value in [hidden.english, ko.id.uuidString, "/private/personal", "timestamp", "file://"] {
@@ -50,6 +58,7 @@ enum ReviewExportTests {
         precondition(summary["retained"] as? Int == 3 && summary["removed"] as? Int == 1)
         precondition(summary["languages"] as? [String: Int] == ["en": 1, "ko": 1, "zh": 1])
         precondition(summary["flaggedLines"] as? [Int] == [2] && summary["dictionaryUnavailableLines"] as? Int == 3)
+        precondition(summary["maxLagMs"] as? Int == 400)
         let alerts = doc["alerts"] as! [Object]
         precondition(alerts.map { $0["kind"] as! String } == ["other", "recognitionBacklog"])
         let rows = doc["captions"] as! [Object]

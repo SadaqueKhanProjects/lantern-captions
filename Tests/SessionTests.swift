@@ -165,6 +165,18 @@ enum SessionTests {
         let started = Date()
         session.toggle()
         try await wait { session.phase == .live }
+        let firstSource = source.send
+        let audible = Data([0xff, 0x01])
+        firstSource?(audible)
+        try await wait { session.hasSound }
+        // A subsequent sample extends the indicator even while it is lit.
+        try await Task.sleep(for: .milliseconds(350))
+        let refreshed = ContinuousClock.now
+        firstSource?(audible)
+        try await wait { !session.hasSound }
+        precondition(ContinuousClock.now >= refreshed + .seconds(1))
+        firstSource?(audible)
+        try await wait { session.hasSound }
         let initial = line(0)
         engine.emit(.caption(initial))
         try await wait { session.line?.id == initial.id }
@@ -185,6 +197,7 @@ enum SessionTests {
         session.stop { quitReady = true }
         try await wait { quitReady }
         precondition(!session.active && engine.finishCount == 1)
+        precondition(!session.hasSound)
         let previous = engine!
         precondition(session.line?.id == previous.final?.id && session.current?.english == "Thanks #120")
         precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [previous.final!.id])
@@ -199,13 +212,14 @@ enum SessionTests {
         try await wait { session.phase == .live }
         precondition(session.line == nil && session.current == nil && session.issue == nil)
         precondition(!session.keepTranscript && session.review.wholeSession && session.review.entries.isEmpty)
+        firstSource?(audible)
         previous.emit(.caption(line(999)))
         previous.emit(.warning("Stale warning"))
         previous.emit(.finished)
         let next = line(222, lagMs: 0)
         engine.emit(.caption(next))
         try await wait { session.current?.id == next.id }
-        precondition(session.active && session.line?.id == next.id)
+        precondition(session.active && session.line?.id == next.id && !session.hasSound)
         precondition(session.review.entries.map { $0.line.id } == [next.id] && session.review.alerts.isEmpty)
         session.delete(next.id)
         precondition(session.phase == .live && session.line == nil && session.current == nil)

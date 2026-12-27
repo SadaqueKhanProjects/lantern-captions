@@ -108,23 +108,27 @@ enum SessionTests {
         precondition(session.stoppedForInactivity && session.checkIn == nil && source.stops == 2)
         precondition(session.current?.english == "Thanks #45" && engine.finishCount == 1)
         precondition(session.line?.id == engine.final!.id)
+        precondition(session.reviewSnapshot()?.end == .inactivity)
         session.toggle()
         try await wait { session.checkIn != nil }
         precondition(!session.stoppedForInactivity && session.line == nil)
         source.interrupt?("Interrupted")
         try await wait { !session.active }
         precondition(session.checkIn == nil && source.stops == 3 && session.line == nil)
+        precondition(session.reviewSnapshot() == nil)
         print("Hourly deadline, renewal, audio cutoff, interruption and unattended stop passed")
     }
 
     static func checkUnsuccessfulStarts(_ session: Session, source: TestSource,
                                         engine: () -> TestEngine) async throws {
         let retained = session.line?.id
+        let ids = session.reviewSnapshot()!.entries.map { $0.line.id }
         precondition(retained != nil)
         session.toggle()
         precondition(session.phase == .loading && session.line?.id == retained)
         session.stop()
         precondition(!session.active && session.line?.id == retained)
+        precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == ids)
 
         source.pauseConnection = true
         session.toggle()
@@ -134,6 +138,7 @@ enum SessionTests {
         source.interrupt?("Connection failed")
         try await wait { !session.active }
         precondition(session.issue == "Connection failed" && session.line?.id == retained)
+        precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == ids)
         source.pauseConnection = false
         source.pending?.resume()
         source.pending = nil
@@ -156,6 +161,7 @@ enum SessionTests {
         }, makeSource: { source })
 
         precondition(session.line == nil && !session.migrationFailed)
+        precondition(!session.keepTranscript && session.reviewSnapshot() == nil)
         let started = Date()
         session.toggle()
         try await wait { session.phase == .live }
@@ -163,35 +169,47 @@ enum SessionTests {
         engine.emit(.caption(initial))
         try await wait { session.line?.id == initial.id }
         precondition(session.line!.timestamp >= started)
+        session.clearHistory()
+        precondition(session.phase == .live && session.line == nil && session.current == nil)
+        precondition(session.review.entries.isEmpty)
         for n in 1..<120 { engine.emit(.caption(line(n))) }
         try await wait { session.current?.english == "Thanks #119" }
         session.delete(initial.id)
         precondition(session.current?.english == "Thanks #119")
+        precondition(!session.review.wholeSession && session.review.entries.count == 1)
+        precondition(session.reviewSnapshot() == nil)
         engine.final = line(120)
         session.stop()
+        precondition(session.reviewSnapshot() == nil)
         var quitReady = false
         session.stop { quitReady = true }
         try await wait { quitReady }
         precondition(!session.active && engine.finishCount == 1)
         let previous = engine!
         precondition(session.line?.id == previous.final?.id && session.current?.english == "Thanks #120")
+        precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [previous.final!.id])
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
         let reopened = Session(store: store)
         precondition(reopened.line == nil && reopened.current == nil)
 
+        session.keepTranscript = true
         try await checkUnsuccessfulStarts(session, source: source) { engine }
-
+        precondition(session.keepTranscript)
         session.toggle()
         try await wait { session.phase == .live }
         precondition(session.line == nil && session.current == nil && session.issue == nil)
+        precondition(!session.keepTranscript && session.review.wholeSession && session.review.entries.isEmpty)
         previous.emit(.caption(line(999)))
+        previous.emit(.warning("Stale warning"))
         previous.emit(.finished)
         let next = line(222, lagMs: 0)
         engine.emit(.caption(next))
         try await wait { session.current?.id == next.id }
         precondition(session.active && session.line?.id == next.id)
-        session.clearHistory()
+        precondition(session.review.entries.map { $0.line.id } == [next.id] && session.review.alerts.isEmpty)
+        session.delete(next.id)
         precondition(session.phase == .live && session.line == nil && session.current == nil)
+        precondition(session.review.wholeSession && session.review.entries.isEmpty)
         try await Task.sleep(for: .milliseconds(200))
         let spoken = line(333, lagMs: 100)
         let earliest = Date().addingTimeInterval(-0.1)
@@ -199,21 +217,34 @@ enum SessionTests {
         try await wait { session.current?.id == spoken.id }
         let timestamp = session.line!.timestamp
         precondition(timestamp >= earliest && timestamp <= Date().addingTimeInterval(-0.1))
+        session.toggleFlag(spoken.id)
+        for _ in 0..<2 { engine.emit(.warning("Skipped older audio to catch up with playback.")) }
         engine.final = line(444, lagMs: 5000)
         source.interrupt?("Capture ended")
         try await wait { !session.active }
         precondition(session.issue == "Capture ended" && engine.finishCount == 1)
         precondition(session.line?.id == engine.final!.id)
         precondition(session.line!.timestamp == timestamp)
+        session.toggleFlag(spoken.id)
         session.delete(spoken.id)
         precondition(session.current?.id == engine.final!.id)
-        session.delete(engine.final!.id)
+        let review = session.reviewSnapshot()!
+        precondition(review.wholeSession && review.end == .interrupted)
+        precondition(review.entries.map { $0.line.id } == [spoken.id, engine.final!.id])
+        precondition(review.entries.map(\.flagged) == [true, false])
+        precondition(review.alerts.map(\.count) == [2])
+        precondition(!FileManager.default.fileExists(atPath: store.directory.path))
+        try await checkUnsuccessfulStarts(session, source: source) { engine }
+        session.delete(review.entries.last!.line.id)
         precondition(session.line == nil && session.current == nil)
+        precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [spoken.id])
+        session.clearHistory()
+        precondition(session.reviewSnapshot() == nil && session.review.alerts.isEmpty)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
 
         try await checkExpiry(store: store)
         try checkLegacyCaption(store: store)
-        print("Latest-only retention, stopped review, failed and cancelled starts, fresh sessions, timestamps, final caption, deletion and expiry passed")
+        print("Latest-only retention, opt-in review, flags, warnings, restarts, timestamps, final caption, deletion and expiry passed")
     }
 
     static func checkExpiry(store: TranscriptStore) async throws {
@@ -222,6 +253,7 @@ enum SessionTests {
             engine = TestEngine(handler)
             return engine
         }, makeSource: { TestSource() })
+        session.keepTranscript = true
         session.toggle()
         try await wait { session.phase == .live }
         engine.emit(.caption(line(1)))
@@ -229,14 +261,16 @@ enum SessionTests {
         try await Task.sleep(for: .milliseconds(400))
         engine.emit(.caption(line(2)))
         try await wait { session.current?.english == "Thanks #2" }
-        // The first caption's deadline must not delete its replacement.
-        try await Task.sleep(for: .milliseconds(460))
+        precondition(session.review.entries.count == 2 && session.reviewSnapshot() == nil)
+        // Expire the earlier review entry independently of the visible caption.
+        try await wait { session.review.entries.count == 1 }
         precondition(session.active && session.current?.english == "Thanks #2")
         session.stop()
         try await wait { !session.active }
+        precondition(session.reviewSnapshot()?.entries.map(\.number) == [2])
         precondition(session.current?.english == "Thanks #2")
         try await wait { session.line == nil }
-        precondition(session.current == nil)
+        precondition(session.current == nil && session.reviewSnapshot() == nil)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
     }
 
@@ -258,6 +292,7 @@ enum SessionTests {
         precondition(session.line?.timestamp == start.addingTimeInterval(90))
         precondition(session.line!.recorded.duration(to: .now) >= .seconds(30))
         precondition(session.current?.english == "Four")
+        precondition(session.reviewSnapshot() == nil)
         session.clearHistory()
         precondition(session.current == nil)
         precondition(Session(store: store).current == nil)

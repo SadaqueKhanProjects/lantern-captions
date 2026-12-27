@@ -36,6 +36,8 @@ final class Session: ObservableObject {
     @Published private(set) var hasSound = false
     @Published private(set) var checkIn: ListeningLimit.Window?
     @Published private(set) var stoppedForInactivity = false
+    @Published var keepTranscript = false
+    private(set) var review = ReviewBuffer()
     let migrationFailed: Bool
     private let lifetime: Duration
     private var expiryTask: Task<Void, Never>?
@@ -75,18 +77,36 @@ final class Session: ObservableObject {
     func delete(_ id: UUID) {
         // The user may still have a menu open for a caption that was replaced.
         guard line?.id == id else { return }
-        clearHistory()
+        review.remove(id)
+        line = nil
+        scheduleExpiry()
+    }
+
+    func toggleFlag(_ id: UUID) {
+        guard id == line?.id, review.entries.last?.line.id == id else { return }
+        objectWillChange.send()
+        review.toggleFlag(id)
+    }
+
+    func reviewSnapshot() -> ReviewBuffer? {
+        guard !active, phase == .paused, review.end != nil else { return nil }
+        expireHistory()
+        return review.entries.isEmpty ? nil : review
     }
 
     func clearHistory() {
         expiryTask?.cancel()
         expiryTask = nil
+        review = ReviewBuffer()
         line = nil
     }
 
     private func scheduleExpiry() {
         expiryTask?.cancel()
-        guard let recorded = line?.recorded else { expiryTask = nil; return }
+        guard let recorded = review.entries.first?.line.recorded ?? line?.recorded else {
+            expiryTask = nil
+            return
+        }
         let due = recorded + lifetime
         expiryTask = Task { [weak self] in
             try? await ContinuousClock().sleep(until: due)
@@ -95,10 +115,12 @@ final class Session: ObservableObject {
     }
 
     func expireHistory() {
-        if let line, line.recorded + lifetime <= ContinuousClock.now {
-            clearHistory()
-            return
+        let cutoff = ContinuousClock.now - lifetime
+        if let oldest = review.entries.first, oldest.line.recorded <= cutoff {
+            objectWillChange.send()
+            review.expire(through: cutoff)
         }
+        if let line, line.recorded <= cutoff { self.line = nil }
         scheduleExpiry()
     }
 
@@ -150,13 +172,16 @@ final class Session: ObservableObject {
             // must not move a caption behind an earlier one or before capture.
             let spoken = Date().addingTimeInterval(-Double(max(0, caption.lagMs)) / 1000)
             let timestamp = max(started, line?.timestamp ?? started, spoken)
-            line = HistoryLine(caption: caption, timestamp: timestamp)
-            scheduleExpiry()
+            let incoming = HistoryLine(caption: caption, timestamp: timestamp)
+            review.append(incoming)
+            line = incoming
+            if review.entries.count == 1 { scheduleExpiry() }
         case .finished:
             complete()
         case .error(let message):
             fail(message)
         case .warning(let message):
+            if phase == .live || phase == .finishing { review.notice(message) }
             if warning != nil { return }
             warning = message
             warningTask = Task {
@@ -200,6 +225,8 @@ final class Session: ObservableObject {
             // Keep the last caption available through model loading and
             // permission prompts. Only a successful capture replaces it.
             clearHistory()
+            review = ReviewBuffer(wholeSession: keepTranscript)
+            keepTranscript = false
             started = Date()
             phase = .live
             scheduleCheckIn()
@@ -268,9 +295,9 @@ final class Session: ObservableObject {
         }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, reason: ReviewBuffer.End = .workerError) {
         issue = message
-        complete()
+        complete(failure: reason)
     }
 
     // Stop capture first, then accept final captions until the worker has drained.
@@ -280,13 +307,14 @@ final class Session: ObservableObject {
         guard phase != .finishing else { return }
         endCheckIn()
         guard phase == .live, let worker, let source = capture else { complete(); return }
+        review.stopCapture()
         phase = .finishing
         capture = nil
         let id = sessionID
         timeout = Task {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled, id == sessionID, phase == .finishing {
-                fail("The final phrase timed out.")
+                fail("The final phrase timed out.", reason: .finalPhraseTimeout)
             }
         }
         Task {
@@ -295,8 +323,14 @@ final class Session: ObservableObject {
         }
     }
 
-    private func complete() {
+    private func complete(failure: ReviewBuffer.End? = nil) {
         guard active else { return }
+        // A cancelled or failed connection must leave the previous review intact.
+        if phase == .live || phase == .finishing {
+            let normal: ReviewBuffer.End = phase == .live ? .workerEnded : .stopped
+            let stop: ReviewBuffer.End = stoppedForInactivity ? .inactivity : normal
+            review.finish(failure ?? (issue != nil ? .interrupted : stop))
+        }
         endCheckIn()
         timeout?.cancel()
         warningTask?.cancel()

@@ -1,4 +1,4 @@
-"""Download the two local inference models at setup time. Requires Python 3.11+."""
+"""Download and verify the local inference models at setup time. Requires Python 3.11+."""
 
 import argparse
 import hashlib
@@ -17,6 +17,32 @@ WHISPER_FILES = {
     "tokenizer.json": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
     "vocabulary.txt": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
     "model.bin": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef",
+}
+MULTILINGUAL = (
+    "https://huggingface.co/Systran/faster-whisper-base/resolve/"
+    "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/"
+)
+MULTILINGUAL_FILES = {
+    "config.json": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a",
+    "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+    "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+    "model.bin": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9",
+}
+KOREAN = (
+    "https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/resolve/"
+    "c4244f86b2e687bc6c66d55ea188e217bf304a9d/"
+)
+KOREAN_FILES = {
+    "config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+    "model.bin": "777822da53524112be3b198dfbe59026d4de04f68175d1ba1ddfd9d0361c4cca",
+    "shared_vocabulary.json": "598510ee69f4cbdaeed42f5a583f0a1260b175199a277ef79b2504ffac1565de",
+    "source.spm": "c9496f7c2be9aecb84c751ae9f35a875915dde8e3892f652a5c76811ab2a0f49",
+    "README.md": "0d20c49fe1276f5b932abfdf3fca9e97b1a1d14cef02b31b512dfdd077811a8e",
+}
+HUB_MODELS = {
+    "whisper": (WHISPER, WHISPER_FILES),
+    "multilingual": (MULTILINGUAL, MULTILINGUAL_FILES),
+    "korean": (KOREAN, KOREAN_FILES),
 }
 ARGOS = "translate-en_zh-1_9"
 ARGOS_SHA = "433e7c4f034d87fbe2353161e05f18646d7999452f801a4e1f0378522b9850ab"
@@ -48,16 +74,17 @@ def download(url, path, digest):
 def install(root):
     # Stage on the same volume. An interruption never exposes a partial file,
     # and a rerun skips completed files even without an internet connection.
-    speech = root / "whisper"
     translation = root / "translate"
-    speech.mkdir(parents=True, exist_ok=True)
     (translation / "model").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as staging:
         temp = Path(staging)
-        for name, digest in WHISPER_FILES.items():
-            if not verified(speech / name, digest):
-                download(WHISPER + name, temp / name, digest)
-                (temp / name).replace(speech / name)
+        for group, (base, files) in HUB_MODELS.items():
+            folder = root / group
+            folder.mkdir(exist_ok=True)
+            for name, digest in files.items():
+                if not verified(folder / name, digest):
+                    download(base + name, temp / name, digest)
+                    (temp / name).replace(folder / name)
 
         if all(verified(translation / name, digest) for name, digest in ARGOS_FILES.items()):
             return
@@ -75,11 +102,39 @@ def install(root):
             (temp / name).replace(translation / name)
 
 
+def bundle(root, destination):
+    """Copy only checksum-pinned runtime files and model credits on both Macs."""
+    install(root)
+    groups = {group: files for group, (_, files) in HUB_MODELS.items()}
+    groups["translate"] = ARGOS_FILES
+    manifest = {Path(group) / name: digest
+                for group, files in groups.items() for name, digest in files.items()}
+    # Reused development bundles may contain unexpected or stale assets.
+    # Leave unknown files untouched and keep them out of signed builds.
+    if destination.is_symlink():
+        raise ValueError(f"Unexpected models directory symlink: {destination}")
+    for path in destination.rglob("*"):
+        if path.is_symlink() or (not path.is_dir() and path.relative_to(destination) not in manifest):
+            raise ValueError(f"Unexpected bundled model file: {path}. Use a fresh build directory.")
+    for relative, digest in manifest.items():
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / relative, target)
+        if not verified(target, digest):
+            raise ValueError(f"Unexpected SHA-256 checksum for {relative}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="Directory to hold whisper/ and translate/")
+    parser.add_argument("root", type=Path, help="Directory for speech and translation models")
+    parser.add_argument("--bundle", type=Path, help="Copy verified files into the app's models directory")
+    args = parser.parse_args()
+    root = args.root.expanduser()
     try:
-        install(parser.parse_args().root.expanduser())
+        if args.bundle:
+            bundle(root, args.bundle.expanduser())
+        else:
+            install(root)
     except (OSError, ValueError, BadZipFile) as exc:
         raise SystemExit(f"Model setup failed: {exc}. Rerun setup to retry.") from exc
-    print("Verified Whisper base.en and Argos English to Chinese 1.9.")
+    print("Verified Whisper base.en and base, Korean to English OPUS-MT and English to Chinese Argos 1.9.")

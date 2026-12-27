@@ -35,11 +35,11 @@ import numpy as np
 # Repository tests import engine.worker. The isolated bundle starts worker.py
 # directly and must resolve sibling modules from its own Resources directory.
 if __package__:
-    from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pcm_blocks, phrases, speech_features
+    from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from .rendering import join_tokens, to_pinyin, translate
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pcm_blocks, phrases, speech_features
+    from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from rendering import join_tokens, to_pinyin, translate
 
 REFINE_LAG = 1.4
@@ -155,7 +155,8 @@ class SpeechDecoder:
     def encode_english(self, audio):
         # Shorter padding encouraged repeated English sentences in MP4
         # tests. Keep the same input even when reducing the beam under load.
-        return self.whisper.encode(speech_features(self.whisper, audio, 1200))
+        features = speech_features(self.whisper, audio)
+        return self.whisper.encode(pad_features(features, 1200))
 
     def recognize(self, audio, continuous, can_refine, *, trace=None):
         previous = self.previous if continuous else None
@@ -346,7 +347,8 @@ class Models:
 
     def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
         whisper = self.multilingual
-        encoded = whisper.encode(speech_features(whisper, audio, 800))
+        features = speech_features(whisper, audio)
+        encoded = whisper.encode(pad_features(features, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
         seconds = len(audio) / RATE
         language = input_language(scores, previous, seconds)
@@ -356,7 +358,7 @@ class Models:
         if (language in ("ko", "zh") and seconds >= 1.25
                 and scores.get("<|ko|>", 0) >= 0.1 and scores.get("<|zh|>", 0) >= 0.1
                 and can_refine()):
-            full = whisper.encode(speech_features(whisper, audio, 3000))
+            full = whisper.encode(pad_features(features, 3000))
             checked = dict(whisper.model.detect_language(full)[0])
             other = "zh" if language == "ko" else "ko"
             if checked.get(f"<|{other}|>", 0) > 0.5:

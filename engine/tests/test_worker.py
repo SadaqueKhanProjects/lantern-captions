@@ -252,7 +252,8 @@ class MandarinTests(unittest.TestCase):
         for available, second_score, expected in [(True, 0.71, "ko"), (True, 0.4, "zh"), (False, 0.71, "zh")]:
             with self.subTest(available=available, second_score=second_score):
                 whisper = self.model.multilingual = Mock()
-                whisper.feature_extractor.return_value = np.zeros((80, 330), dtype=np.float32)
+                features = np.ones((80, 330), dtype=np.float32)
+                whisper.feature_extractor.return_value = features
                 whisper.encode.side_effect = ["short", "full"]
                 whisper.model.detect_language.side_effect = [
                     [[("<|zh|>", 0.80), ("<|ko|>", 0.14)]],
@@ -263,6 +264,11 @@ class MandarinTests(unittest.TestCase):
                 self.assertEqual(language, expected)
                 self.assertEqual(encoded, "full" if expected == "ko" else "short")
                 self.assertEqual(trace.scores["<|ko|>"], second_score if expected == "ko" else 0.14)
+                whisper.feature_extractor.assert_called_once()
+                for encoded_window in whisper.encode.call_args_list:
+                    window = encoded_window.args[0]
+                    np.testing.assert_array_equal(window[:, :330], features)
+                    np.testing.assert_array_equal(window[:, 330:], -1.0)
                 self.assertEqual([c.args[0].shape[1] for c in whisper.encode.call_args_list],
                                  [800, 3000] if available else [800])
 
@@ -618,6 +624,23 @@ class StreamTests(unittest.TestCase):
         for i in range(60):
             self.assertIsNone(detector.push(np.ones(FRAME), float(i < 54), i))
         self.assertEqual(detector.push(np.zeros(FRAME), 0.0, 60).ended, 53)
+
+    def test_equal_energy_cut_keeps_the_trailing_pause_for_the_next_phrase(self):
+        detector = Segmenter()
+        frame = np.ones(FRAME)
+        for i in range(136):
+            first = detector.push(frame, float(i < 130), i)
+        self.assertEqual(first.ended, 93)
+        # The 42 retained frames end with six quiet ones. At 44 frames the
+        # shorter pause threshold applies, counting silence from before the cut.
+        self.assertIsNone(detector.push(frame, 0.0, 136))
+        second = detector.push(frame, 0.0, 137)
+        self.assertEqual(second.ended, 129)
+        self.assertEqual(len(detector.frames), 3)
+        self.assertIsNone(detector.finish())
+        for i in range(5):
+            self.assertIsNone(detector.push(frame, 1, i))
+        self.assertEqual(detector.finish().samples.size, 5 * FRAME)
 
     def test_pcm_scaling_and_flush_on_gap_or_eof(self):
         raw = np.full(BATCH, -16384, dtype="<i2").tobytes()

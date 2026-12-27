@@ -9,7 +9,8 @@ import numpy as np
 
 from engine.worker import (
     BATCH, FRAME, RATE, KoreanSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, input_language, join_tokens, live_phrases, model_input, pcm_blocks, phrases, run, to_pinyin, translate,
+    feed, input_language, join_tokens, lift_quiet_speech, live_phrases, model_input, pcm_blocks, phrases,
+    run, to_pinyin, translate,
 )
 
 
@@ -17,12 +18,42 @@ def fake_models():
     model = Models.__new__(Models)
     model.speech, model.tokenizer, model.translator = Mock(), Mock(), Mock()
     model.korean = Mock()
+    model.fast_english = Mock()
     model.korean.detect.return_value = "en", None
     model.language = None
     return model
 
 
 class BilingualTests(unittest.TestCase):
+    def test_slow_detection_or_backlog_reuses_the_exact_multilingual_encoding(self):
+        for elapsed, available in [(0.5, True), (0.1, False)]:
+            model = fake_models()
+            model.language = "en"
+            model.speech.previous = Reading("Please sit down.", -0.1)
+            encoded = object()
+            model.korean.detect.return_value = "en", encoded
+            model.fast_english.decode.return_value = [Reading("Thank you very much.", -0.1)]
+            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
+                line = model.caption(None, continuous=True, can_refine=lambda: available)
+            model.fast_english.decode.assert_called_once_with(encoded, 1)
+            model.speech.recognize.assert_not_called()
+            self.assertIsNone(model.speech.previous)
+            self.assertEqual((line["sourceLanguage"], line["chinese"]), ("en", "太感谢你了！"))
+            model.speech.recognize.return_value = "Thank you very much."
+            with patch("engine.worker.monotonic", side_effect=[0, 0.1]):
+                model.caption(None, continuous=True, can_refine=lambda: True)
+            model.speech.recognize.assert_called_once()
+            model.fast_english.decode.assert_called_once()
+
+    def test_no_caption_or_context_from_invalid_fast_readings(self):
+        for readings in [[], [Reading("영어 hi", -0.1)], [Reading("...", -0.1)]]:
+            model = fake_models()
+            model.speech.previous = Reading("Please sit down.", -0.1)
+            model.fast_english.decode.return_value = readings
+            self.assertIsNone(model.caption(None, continuous=True, can_refine=lambda: False))
+            self.assertIsNone(model.language)
+            self.assertIsNone(model.speech.previous)
+
     def test_warm_up_never_sets_language_or_decodes_a_caption(self):
         model = fake_models()
         model.language = None
@@ -33,13 +64,16 @@ class BilingualTests(unittest.TestCase):
         model.speech.recognize.assert_not_called()
         model.korean.to_english.assert_not_called()
 
-    def test_slow_detection_and_backlog_reduce_english_padding_per_phrase(self):
-        model = fake_models()
-        model.speech.recognize.return_value = "Thank you."
-        for elapsed, available, compact in [(0.5, True, True), (0.1, False, True), (0.1, True, False)]:
-            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
-                model.caption(None, continuous=False, can_refine=lambda: available)
-            self.assertEqual(model.speech.recognize.call_args.kwargs["compact"], compact)
+    def test_backlog_limits_beam_search_without_shortening_english_input(self):
+        for available, width in [(True, 3), (False, 1)]:
+            whisper = Mock()
+            whisper.feature_extractor.return_value = np.zeros((80, 210), dtype=np.float32)
+            decoder = SpeechDecoder.__new__(SpeechDecoder)
+            decoder.whisper = whisper
+            decoder.decode = Mock(return_value=[])
+            decoder.recognize(np.ones(2 * RATE), False, lambda: available)
+            decoder.decode.assert_called_once_with(whisper.encode.return_value, width)
+            self.assertEqual(whisper.encode.call_args.args[0].shape, (80, 1200))
 
     def test_switches_on_clear_speech_and_uses_context_for_short_replies(self):
         def detect(en, ko, prior, seconds=1):
@@ -72,6 +106,9 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(caption["literal"], "Thank you so much!")
         model.speech.recognize.assert_not_called()
         whisper.encode.assert_called_once()
+        features = whisper.encode.call_args.args[0]
+        self.assertEqual(features.shape, (80, 800))
+        np.testing.assert_array_equal(features[:, 420:], -1.5)
         whisper.model.detect_language.assert_called_once_with(whisper.encode.return_value)
         korean.decoder.decode.assert_called_once_with(whisper.encode.return_value, 3)
         korean.tokenizer.encode.assert_called_once_with("정말 감사합니다.", out_type=str)
@@ -121,7 +158,7 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(ko["chinese"], "这太简单了！")
         self.assertIsNone(model.speech.previous)
         en = model.caption(None, continuous=True, can_refine=budget)
-        model.speech.recognize.assert_called_once_with(None, False, budget, compact=False)
+        model.speech.recognize.assert_called_once_with(None, False, budget)
         self.assertEqual(en["sourceLanguage"], "en")
         self.assertIsNone(model.caption(None, continuous=False, can_refine=budget))
         self.assertIsNone(model.language)
@@ -248,15 +285,25 @@ class RecognitionTests(unittest.TestCase):
         self.decoder.previous = self.previous
         self.decoder.decode = Mock(return_value=[self.first, self.alternative])
 
-    def test_compact_padding_preserves_the_longest_merged_phrase(self):
-        features = np.ones((80, 450))
+    def test_padding_preserves_the_longest_merged_phrase(self):
+        features = np.ones((80, 481), dtype=np.float32)
         self.whisper.feature_extractor.return_value = features
-        for compact, frames in [(True, 1200), (False, 2200)]:
-            self.decoder.encode_english(self.audio, compact)
-            padded = self.whisper.encode.call_args.args[0]
-            self.assertEqual(padded.shape, (80, frames))
-            np.testing.assert_array_equal(padded[:, :450], features)
-            self.assertFalse(padded[:, 450:].any())
+        audio = np.ones(round(RATE * 4.5), dtype=np.float32)
+        self.decoder.encode_english(audio)
+        waveform = self.whisper.feature_extractor.call_args.args[0]
+        np.testing.assert_array_equal(waveform[RATE // 5:-RATE // 10], audio)
+        padded = self.whisper.encode.call_args.args[0]
+        self.assertEqual(padded.shape, (80, 1200))
+        self.assertEqual(padded.dtype, np.float32)
+        np.testing.assert_array_equal(padded[:, :481], features)
+        np.testing.assert_array_equal(padded[:, 481:], -1.0)
+
+    def test_gain_is_bounded_and_leaves_silence_and_loud_audio_alone(self):
+        for peak, expected in [(0, 0), (0.001, 0.001), (0.01, 0.12), (0.12, 0.35), (0.8, 0.8)]:
+            samples = np.array([-peak, 0.0, peak / 2], dtype=np.float32)
+            result = lift_quiet_speech(samples)
+            np.testing.assert_allclose(result, [-expected, 0.0, expected / 2])
+            self.assertAlmostEqual(samples[0], -peak)
 
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]
@@ -346,14 +393,20 @@ class StreamTests(unittest.TestCase):
     def test_continuous_speech_cuts_at_dip_without_sample_loss(self):
         detector = Segmenter()
         output = []
-        for i in range(112):
-            sample = 0.01 if i in (91, 92) else 0.5
+        for i in range(136):
+            sample = 0.01 if i in (110, 111) else 0.5
             phrase = detector.push(np.full(FRAME, sample), 1, i)
             if phrase:
                 output.append(phrase)
-        self.assertEqual(output[0].ended, 91)
+        self.assertEqual(output[0].ended, 110)
         output.append(detector.finish())
-        self.assertEqual(sum(p.samples.size for p in output), 112 * FRAME)
+        self.assertEqual(sum(p.samples.size for p in output), 136 * FRAME)
+
+    def test_longer_phrase_survives_a_six_frame_hesitation(self):
+        detector = Segmenter()
+        for i in range(60):
+            self.assertIsNone(detector.push(np.ones(FRAME), float(i < 54), i))
+        self.assertEqual(detector.push(np.zeros(FRAME), 0.0, 60).ended, 53)
 
     def test_pcm_scaling_and_flush_on_gap_or_eof(self):
         raw = np.full(BATCH, -16384, dtype="<i2").tobytes()

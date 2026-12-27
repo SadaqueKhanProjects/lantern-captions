@@ -20,10 +20,13 @@ final class TestEngine: SpeechEngine {
 final class TestSource: PlaybackSource {
     var interrupt: ((String) -> Void)?
     var send: ((Data) -> Void)?
+    var pauseConnection = false
+    var pending: CheckedContinuation<Void, Never>?
     var stops = 0
     func start(onPCM: @escaping (Data) -> Void, onError: @escaping (String) -> Void) async throws {
         interrupt = onError
         send = onPCM
+        if pauseConnection { await withCheckedContinuation { pending = $0 } }
     }
     func stop() async { stops += 1 }
 }
@@ -93,6 +96,7 @@ enum SessionTests {
         precondition(engine.packets == 1)
         session.respond(to: first, keepListening: true)
         precondition(session.phase == .live && session.checkIn == nil && engine.finishCount == 0)
+        precondition(session.current?.id == beforeRenewal.id)
         try await wait { session.checkIn != nil }
         let second = session.checkIn!
         session.respond(to: first, keepListening: false)
@@ -103,8 +107,10 @@ enum SessionTests {
         precondition(session.checkIn == nil && engine.packets == 1)
         try await wait { !session.active }
         precondition(!session.stoppedForInactivity && source.stops == 1 && engine.finishCount == 1)
+        precondition(identifiers(session.lines) == [beforeRenewal.id])
         session.toggle()
         try await wait { session.checkIn != nil }
+        precondition(session.lines.isEmpty)
         session.respond(to: second, keepListening: true)
         previousSend?(Data())
         precondition(engine.packets == 0)
@@ -112,14 +118,36 @@ enum SessionTests {
         try await wait { !session.active }
         precondition(session.stoppedForInactivity && session.checkIn == nil && source.stops == 2)
         precondition(session.current?.english == "Thanks #45" && engine.finishCount == 1)
-        precondition(identifiers(session.lines) == [beforeRenewal.id, engine.final!.id])
+        precondition(identifiers(session.lines) == [engine.final!.id])
         session.toggle()
         try await wait { session.checkIn != nil }
-        precondition(!session.stoppedForInactivity)
+        precondition(!session.stoppedForInactivity && session.lines.isEmpty)
         source.interrupt?("Interrupted")
         try await wait { !session.active }
-        precondition(session.checkIn == nil && source.stops == 3 && session.lines.count == 2)
+        precondition(session.checkIn == nil && source.stops == 3 && session.lines.isEmpty)
         print("Hourly deadline, renewal, audio cutoff, interruption and unattended stop passed")
+    }
+
+    static func checkUnsuccessfulStarts(_ session: Session, source: TestSource,
+                                        engine: () -> TestEngine) async throws {
+        let retained = identifiers(session.lines)
+        precondition(!retained.isEmpty)
+        session.toggle()
+        precondition(session.phase == .loading && identifiers(session.lines) == retained)
+        session.stop()
+        precondition(!session.active && identifiers(session.lines) == retained)
+
+        source.pauseConnection = true
+        session.toggle()
+        try await wait { source.pending != nil }
+        precondition(session.phase == .requesting && identifiers(session.lines) == retained)
+        engine().emit(.caption(line(998)))
+        source.interrupt?("Connection failed")
+        try await wait { !session.active }
+        precondition(session.issue == "Connection failed" && identifiers(session.lines) == retained)
+        source.pauseConnection = false
+        source.pending?.resume()
+        source.pending = nil
     }
 
     static func main() async throws {
@@ -160,28 +188,22 @@ enum SessionTests {
         let reopened = Session(store: store)
         precondition(reopened.lines.isEmpty && reopened.current == nil)
 
+        session.delete(ids[50])
+        session.delete(ids[50])
+        var remaining = ids
+        remaining.remove(at: 50)
+        precondition(identifiers(session.lines) == remaining && session.current?.id == ids.last)
+        try await checkUnsuccessfulStarts(session, source: source) { engine }
+
         session.toggle()
         try await wait { session.phase == .live }
-        precondition(identifiers(session.lines) == ids)
+        precondition(session.lines.isEmpty && session.current == nil && session.issue == nil)
         previous.emit(.caption(line(999)))
         previous.emit(.finished)
         let next = line(222, lagMs: 0)
         engine.emit(.caption(next))
         try await wait { session.current?.id == next.id }
-        precondition(session.active && identifiers(session.lines) == ids + [next.id])
-        session.delete(ids[50])
-        session.delete(ids[50])
-        var remaining = ids
-        remaining.remove(at: 50)
-        precondition(identifiers(session.lines) == remaining + [next.id])
-        session.delete(next.id)
-        precondition(session.current?.id == ids.last)
-        session.stop()
-        try await wait { !session.active }
-        precondition(session.lines.count == liveIDs.count)
-
-        session.toggle()
-        try await wait { session.phase == .live }
+        precondition(session.active && identifiers(session.lines) == [next.id])
         session.clearHistory()
         precondition(session.phase == .live && session.lines.isEmpty && session.current == nil)
         try await Task.sleep(for: .milliseconds(200))
@@ -205,7 +227,7 @@ enum SessionTests {
 
         try await checkExpiry(store: store)
         try checkLegacyFeed(store: store)
-        print("One feed across restarts, timestamps, final caption, line deletion, clearing and rolling expiry passed")
+        print("Stopped review, failed and cancelled starts, fresh sessions, timestamps, final caption, deletion and expiry passed")
     }
 
     static func checkExpiry(store: TranscriptStore) async throws {

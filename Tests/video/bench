@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+dir="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$dir/../.." && pwd)"
+reader="$root/.build/video-reader"
+case "${1:-}" in
+    download|make)
+        command=$1
+        shift
+        exec "$root/.venv/bin/python" "$dir/$command.py" "$@"
+        ;;
+    play|decode)
+        if [[ ! -x "$reader" || "$dir/Reader.swift" -nt "$reader" || "$root/Sources/CaptionWorker.swift" -nt "$reader" ]]; then
+            "$root/scripts/swiftc" "$root/Sources/CaptionWorker.swift" "$dir/Reader.swift" -o "$reader"
+        fi
+        exec "$reader" "$@"
+        ;;
+    *)
+        echo "Usage: $0 download DIR [--language en|ko] | make INPUT.pcm NEW.mp4 | decode INPUT.mp4 NEW.pcm | play INPUT.mp4 APP_RESOURCES" >&2
+        exit 2
+        ;;
+esac

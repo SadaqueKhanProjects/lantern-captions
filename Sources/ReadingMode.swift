@@ -1,5 +1,15 @@
 import Foundation
 
+extension Caption {
+    var englishTranslationSource: String? {
+        switch sourceLanguage {
+        case "ko": return "Korean"
+        case "zh": return "Mandarin"
+        default: return nil
+        }
+    }
+}
+
 enum ReadingMode: String, CaseIterable {
     case natural = "Natural"
     case learning = "Learning"

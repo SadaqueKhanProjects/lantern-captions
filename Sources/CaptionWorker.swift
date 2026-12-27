@@ -15,6 +15,7 @@ struct Caption: Codable, Identifiable, Sendable {
     let contextAdjusted: Bool?
     let englishScore: Double?
     let koreanScore: Double?
+    let chineseScore: Double?
     let speechDurationMs: Int?
     let mergedPhrases: Int?
 
@@ -32,13 +33,14 @@ struct Caption: Codable, Identifiable, Sendable {
         contextAdjusted = nil
         englishScore = nil
         koreanScore = nil
+        chineseScore = nil
         speechDurationMs = nil
         mergedPhrases = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case english, chinese, pinyin, lagMs, literal, sourceLanguage
-        case sourceText, recognizer, alternatives, contextAdjusted, englishScore, koreanScore
+        case sourceText, recognizer, alternatives, contextAdjusted, englishScore, koreanScore, chineseScore
         case speechDurationMs, mergedPhrases
     }
 }

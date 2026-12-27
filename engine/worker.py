@@ -288,17 +288,17 @@ class RecognitionTrace:
 
     scores: dict = field(default_factory=dict)
     readings: list = field(default_factory=list)
+    transducer_text: str | None = None
 
     def fields(self, language, english, recognizer):
         first = self.readings[0].text if self.readings else None
-        # Korean translation can restore punctuation. Preserve the ASR output
-        # before that step, separately from the English study line.
-        source = first if language == "ko" else english
+        # Retain the source before restoring Korean punctuation or simplifying Hanzi.
+        source = english if language == "en" else self.transducer_text or first
         others = dict.fromkeys(r.text for r in self.readings if r.text != source)
         result = dict(sourceText=source, recognizer=recognizer, alternatives=list(others)[:2],
                       contextAdjusted=first is not None and first != source)
         # Detector scores are for language identification, not word accuracy.
-        for token, key in (("<|en|>", "englishScore"), ("<|ko|>", "koreanScore")):
+        for token, key in (("<|en|>", "englishScore"), ("<|ko|>", "koreanScore"), ("<|zh|>", "chineseScore")):
             score = self.scores.get(token)
             if score is not None and math.isfinite(score):
                 result[key] = float(score)
@@ -419,34 +419,37 @@ class SpeechDecoder:
 
 
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
 
 def input_language(scores, previous, seconds):
     """Decide afresh for every phrase, with a tie-break for short replies."""
-    english = scores.get("<|en|>", 0)
-    korean = scores.get("<|ko|>", 0)
-    if korean >= 0.5 or (korean >= 0.12 and korean > 2 * english):
-        return "ko"
-    if previous == "ko" and seconds < 1.25 and english < 0.55 and korean >= 0.02:
-        return "ko"
+    def probability(language):
+        value = scores.get(f"<|{language}|>", 0)
+        return value if math.isfinite(value) else 0
+
+    english = probability("en")
+    winner = max(("ko", "zh"), key=probability)
+    strongest = probability(winner)
+    # A word ending split off by the segmenter can narrowly favour the
+    # other language. Keep the preceding language only for a weak near-tie.
+    if (previous in ("ko", "zh") and seconds < 0.75 and english < 0.55
+            and 0.12 <= strongest < 0.5 and strongest <= 1.5 * probability(previous)):
+        return previous
+    if strongest >= 0.5 or (strongest >= 0.12 and strongest > 2 * english):
+        return winner
+    if previous in ("ko", "zh") and seconds < 1.25 and english < 0.55 and probability(previous) >= 0.02:
+        return previous
     return "en"
 
 
 class KoreanSpeech:
-    """Detect the source and reuse the same encoder output for Korean ASR."""
+    """Translate Korean speech via English for the Mandarin study line."""
 
     def __init__(self, whisper, tokenizer, translator):
         self.decoder = SpeechDecoder(whisper, language="ko")
         self.tokenizer = tokenizer
         self.translator = translator
-
-    def detect(self, audio, previous, *, trace=None):
-        whisper = self.decoder.whisper
-        encoded = whisper.encode(speech_features(whisper, audio, 800))
-        scores = dict(whisper.model.detect_language(encoded)[0])
-        if trace is not None:
-            trace.scores = scores
-        return input_language(scores, previous, len(audio) / RATE), encoded
 
     def to_english(self, encoded, can_refine, *, trace=None):
         readings = self.decoder.decode(encoded, 3 if can_refine() else 1)
@@ -472,6 +475,66 @@ class KoreanSpeech:
         return None
 
 
+class MandarinSpeech:
+    """Keep the speaker's words for study. Only the English gloss is translated."""
+
+    def __init__(self, whisper, model, tokenizer, translator):
+        from sherpa_onnx import OnlineRecognizer
+        from opencc import OpenCC
+        self.recognizer = OnlineRecognizer.from_transducer(
+            encoder=str(model / "encoder.int8.onnx"), decoder=str(model / "decoder.onnx"),
+            joiner=str(model / "joiner.int8.onnx"), tokens=str(model / "tokens.txt"),
+            num_threads=2, decoding_method="modified_beam_search", max_active_paths=4,
+            enable_endpoint_detection=False,
+        )
+        # Feed the model its final two decoding windows immediately, without
+        # waiting for more playback or carrying audio into another language.
+        self.tail = np.zeros(round(2.2 * RATE), dtype=np.float32)
+        self.decoder = SpeechDecoder(whisper, language="zh")
+        self.simplify = OpenCC("t2s")
+        self.tokenizer = tokenizer
+        self.translator = translator
+
+    def read(self, audio, encoded, can_refine, finishing, trace):
+        if can_refine() or finishing():
+            stream = self.recognizer.create_stream()
+            stream.accept_waveform(RATE, lift_quiet_speech(audio))
+            stream.accept_waveform(RATE, self.tail)
+            stream.input_finished()
+            while self.recognizer.is_ready(stream):
+                self.recognizer.decode_stream(stream)
+            raw = self.recognizer.get_result(stream)
+            trace.transducer_text = raw
+        else:
+            # Under backlog reuse the language detector's existing encoding.
+            trace.readings = self.decoder.decode(encoded, 1)
+            if not trace.readings:
+                return None
+            raw = trace.readings[0].text
+        if not HAN.search(raw) or HANGUL.search(raw):
+            return None
+        # Whisper can switch between Traditional and Simplified across phrases.
+        chinese = self.simplify.convert(raw)
+        chinese = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", chinese)
+        # With a final question mark Argos can drop the verb in “想吃什么？”
+        # The question word already carries the intent. Keep the study text intact.
+        model_text = re.sub(r"(?<=[吃喝做]什么)[?？]$", "", chinese)
+        source = self.tokenizer.encode(model_text, out_type=str)
+        # Stop has no playback deadline. Greedy translation can drop the
+        # action from the last question even with a complete transcription.
+        width = 3 if can_refine() or finishing() else 1
+        result = self.translator.translate_batch(
+            [source], beam_size=width, num_hypotheses=width, max_decoding_length=80,
+            no_repeat_ngram_size=5,
+        )[0]
+        for pieces in result.hypotheses:
+            english = join_tokens(pieces)
+            if ("<unk>" not in english and not HAN.search(english) and not HANGUL.search(english)
+                    and re.search("[A-Za-z0-9]", english)):
+                return chinese, english
+        return None
+
+
 class Models:
     def __init__(self, root):
         import onnxruntime
@@ -492,13 +555,19 @@ class Models:
                                 cpu_threads=4, local_files_only=True)
 
         self.speech = SpeechDecoder(speech_model("whisper"))
+        # Share the language detector's encoder with Korean and both backlog decoders.
+        self.multilingual = speech_model("multilingual")
         self.korean = KoreanSpeech(
-            speech_model("multilingual"),
+            self.multilingual,
             sentencepiece.SentencePieceProcessor(model_file=str(root / "korean/source.spm")),
             ctranslate2.Translator(str(root / "korean"), device="cpu", compute_type="int8", intra_threads=1),
         )
-        # Only a second tokenizer and prompt. Share the multilingual model.
-        self.fast_english = SpeechDecoder(self.korean.decoder.whisper, language="en")
+        self.mandarin = MandarinSpeech(
+            self.multilingual, root / "x-asr",
+            sentencepiece.SentencePieceProcessor(model_file=str(root / "mandarin/sentencepiece.model")),
+            ctranslate2.Translator(str(root / "mandarin/model"), device="cpu", compute_type="int8", intra_threads=2),
+        )
+        self.fast_english = SpeechDecoder(self.multilingual, language="en")
         self.language = None
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
@@ -508,23 +577,57 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
+    def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
+        whisper = self.multilingual
+        encoded = whisper.encode(speech_features(whisper, audio, 800))
+        scores = dict(whisper.model.detect_language(encoded)[0])
+        seconds = len(audio) / RATE
+        language = input_language(scores, previous, seconds)
+        # Noise can skew the short window towards the wrong language. If
+        # both have substantial support, check Whisper's full window with
+        # silence padding. Never wait for more audio or retry under backlog.
+        if (language in ("ko", "zh") and seconds >= 1.25
+                and scores.get("<|ko|>", 0) >= 0.1 and scores.get("<|zh|>", 0) >= 0.1
+                and can_refine()):
+            full = whisper.encode(speech_features(whisper, audio, 3000))
+            checked = dict(whisper.model.detect_language(full)[0])
+            other = "zh" if language == "ko" else "ko"
+            if checked.get(f"<|{other}|>", 0) > 0.5:
+                language, encoded, scores = other, full, checked
+        if trace is not None:
+            trace.scores = scores
+        return language, encoded
+
     def warm_up(self):
         # Initialize both encoders before the app starts sending live audio.
         silence = np.zeros(RATE // 4, dtype=np.float32)
-        self.korean.detect(silence, None)
+        self.detect(silence, None)
         self.speech.encode_english(silence)
 
     def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
         prior = self.language if continuous else None
         trace = RecognitionTrace()
-        language, encoded = self.korean.detect(audio, prior, trace=trace)
+        language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
         recognizer = "base.multilingual"
         self.language = None
         # A translated line must never bias the next English transcription.
         previous = self.speech.previous if prior == language == "en" else None
-        if language == "ko":
+        if language == "zh":
+            self.speech.previous = None
+            reading = self.mandarin.read(audio, encoded, can_refine, finishing, trace)
+            if not reading:
+                return None
+            chinese, english = reading
+            if trace.transducer_text:
+                recognizer = "x-asr.zh-en"
+        elif language == "ko":
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine, trace=trace)
+            # A detached Korean sentence ending can translate as "All of
+            # it." Keep the previous caption for this uncertain fragment.
+            if (prior == "ko" and trace.readings and trace.readings[0].text.rstrip(".") == "다"
+                    and len(audio) < 0.75 * RATE and trace.scores.get("<|ko|>", 0) < 0.5):
+                return None
         elif not can_refine() and not finishing():
             # Reuse features only for a live backlog. Keep beam search on
             # this single pass, but never seed another prompt from it.
@@ -533,7 +636,7 @@ class Models:
             readings = self.fast_english.decode(encoded, 3)
             trace.readings = readings
             english = readings[0].text if readings else None
-            if english and (HANGUL.search(english) or not re.search("[A-Za-z0-9]", english)):
+            if english and (HANGUL.search(english) or HAN.search(english) or not re.search("[A-Za-z0-9]", english)):
                 return None
         else:
             recognizer = "base.en"
@@ -541,11 +644,13 @@ class Models:
         if not english:
             return None
 
-        chinese, literal = translate(english, self.tokenizer, self.translator,
-                                     previous.text if previous else "", refine=can_refine())
-        if not chinese:
-            self.speech.previous = None
-            return None
+        literal = None
+        if language != "zh":
+            chinese, literal = translate(english, self.tokenizer, self.translator,
+                                         previous.text if previous else "", refine=can_refine())
+            if not chinese:
+                self.speech.previous = None
+                return None
         self.language = language
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal,
                     sourceLanguage=language, **trace.fields(language, english, recognizer))

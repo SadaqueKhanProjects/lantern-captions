@@ -8,6 +8,20 @@ https://huggingface.co/Systran/faster-whisper-base
 Silero VAD is distributed with faster-whisper 1.2.1. The MIT licences are
 included in Whisper-LICENSE.txt and Silero-VAD-LICENSE.txt.
 
+Mandarin speech
+
+Lantern uses the unmodified 960 ms punctuated INT8 X-ASR model, dated
+2026-06-05, from the k2-fsa sherpa-onnx model releases.
+https://huggingface.co/GilgameshWind/X-ASR-zh-en
+https://github.com/Gilgamesh-J/X-ASR
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
+X-ASR and sherpa-onnx use the Apache License 2.0, included at
+../packages/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE.
+The Intel build links the Python extension directly to its bundled
+ONNX Runtime and omits the unused C and C++ API libraries.
+For Microsoft's ONNX Runtime 1.28.2, see ../models/sherpa-licenses/LICENSE
+and ../models/sherpa-licenses/ThirdPartyNotices.txt.
+
 Korean to English
 
 Lantern uses the Helsinki-NLP OPUS-MT Korean to English model in the
@@ -18,14 +32,24 @@ https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android
 The model and SentencePiece share the Apache License, Version 2.0.
 The full licence text for both is included in SentencePiece-LICENSE.txt.
 
-English to Chinese
+Chinese and English translation
 
-The English to Chinese translation model is distributed by Argos Translate
+Argos Translate distributes the English to Chinese and Chinese to English models.
 https://argos-net.com/v1/translate-en_zh-1_9.argosmodel
-The model and tokenizer are unchanged. See ../models/translate/README.md
+https://argos-net.com/v1/translate-zh_en-1_9.argosmodel
+The models and tokenizers are unchanged.
+See ../models/translate/README.md and ../models/mandarin/README.md
 for attribution to Jörg Tiedemann and Santhosh Thottingal. The original
-OPUS model is licensed under Creative Commons Attribution 4.0 International
+OPUS models are licensed under Creative Commons Attribution 4.0 International.
 https://creativecommons.org/licenses/by/4.0/
+
+Simplified Chinese
+
+OpenCC-Python by Yichen Huang and contributors includes dictionary data
+and configurations from OpenCC. See ../packages/opencc/NOTICE.txt and
+../packages/opencc_python_reimplemented-0.1.7.dist-info/LICENSE.txt.
+https://github.com/yichen0831/opencc-python
+https://github.com/BYVoid/OpenCC
 
 Intel distribution
 

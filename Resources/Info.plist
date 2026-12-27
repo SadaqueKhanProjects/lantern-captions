@@ -9,12 +9,12 @@
     <key>CFBundleIdentifier</key><string>io.github.lantern-captions.mac</string>
     <key>CFBundleIconFile</key><string>Lantern.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.10</string>
-    <key>CFBundleVersion</key><string>11</string>
+    <key>CFBundleShortVersionString</key><string>1.11</string>
+    <key>CFBundleVersion</key><string>12</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Lantern listens to Mac playback to detect English or Korean and translate the dialogue into Mandarin on this device.</string>
+    <string>Lantern listens to Mac playback to detect English, Korean or Mandarin and show Chinese characters, pinyin and English on this device.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Lantern uses only system audio for local captions. It does not read screen images or the microphone.</string>
 </dict>

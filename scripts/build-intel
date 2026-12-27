@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,21 @@ import models
 
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
+
+
+def bundle_sherpa(packages):
+    # The Python extension uses its own ONNX Runtime. It needs neither the
+    # standalone C/C++ wrappers nor the wheel builder's library search paths.
+    lib = packages / "sherpa_onnx/lib"
+    for api in ("c", "cxx"):
+        (lib / f"libsherpa-onnx-{api}-api.dylib").unlink()
+    extension = lib / "_sherpa_onnx.cpython-311-darwin.so"
+    commands = subprocess.check_output(["otool", "-l", extension], text=True)
+    changes = ["-change", "@rpath/libonnxruntime.dylib", "@loader_path/libonnxruntime.dylib"]
+    for path in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", commands):
+        changes.extend(["-delete_rpath", path])
+    run("install_name_tool", *changes, extension)
+    run("codesign", "--force", "--sign", "-", extension)
 
 
 def install_packages(resources):
@@ -29,6 +45,7 @@ def install_packages(resources):
     # Console entry points use build-machine shebangs and are never launched.
     if (packages / "bin").exists():
         shutil.rmtree(packages / "bin")
+    bundle_sherpa(packages)
     # Lantern supplies PCM arrays directly. Exclude the unused file decoder
     # and its PyAV/FFmpeg dependencies from the portable distribution.
     module = packages / "faster_whisper/audio.py"

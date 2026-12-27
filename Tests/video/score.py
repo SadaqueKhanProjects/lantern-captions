@@ -1,8 +1,8 @@
 """Score local 16 kHz mono signed little-endian PCM clips without a playback deadline.
 
 Run from the repo root with .venv/bin/python Tests/video/score.py FOLDER [FOLDER ...].
-Each folder's manifest.json is a list of {file, text} rows. Use language "en" or
-"ko" per row, or allow inference from Hangul in the reference. "korean" can replace
+Each folder's manifest.json is a list of {file, text} rows. Use language "en",
+"ko" or "zh" per row, with simplified references for Mandarin. "korean" can replace
 "text". Optional "english" and "chinese" references go into the local review JSON.
 Use trusted Lantern resources only. This imports worker.py with the repo venv.
 """
@@ -77,21 +77,24 @@ def score_clip(worker, models, path, row, ordinal, zh_distance):
     from Tests.evaluate_speech import distance
 
     ref = row.get("korean") or row["text"]
-    lang = row.get("language") or ("ko" if re.search("[가-힣]", ref) else "en")
+    lang = row.get("language") or ("ko" if re.search("[가-힣]", ref) else "zh" if re.search("[一-鿿]", ref) else "en")
     if not path.is_file() or path.is_symlink() or path.suffix != ".pcm":
         raise ValueError(f"Expected a regular .pcm fixture at {path}")
     raw = path.read_bytes()
     if "sha256" in row and hashlib.sha256(raw).hexdigest() != row["sha256"]:
         raise ValueError(f"Fixture changed at {path}")
-    if lang not in ("en", "ko") or not tokens(ref, lang) or not raw or len(raw) % 2:
+    if lang not in ("en", "ko", "zh") or not tokens(ref, lang) or not raw or len(raw) % 2:
         raise ValueError(f"Invalid language, reference or PCM in {path}")
     start = time.monotonic()
     captions, korean = transcribe(worker, models, raw)
     elapsed = time.monotonic() - start
     languages = [c["sourceLanguage"] for c in captions]
-    # Do not score translated English as an English transcription.
-    english = " ".join(c["english"] for c in captions if c["sourceLanguage"] == "en")
-    heard = korean if lang == "ko" else english
+    # Never grant recognition credit for a translation in the target language.
+    # Mandarin uses the displayed reading after script normalisation.
+    heard = korean
+    if lang != "ko":
+        key = "chinese" if lang == "zh" else "english"
+        heard = " ".join(c[key] for c in captions if c["sourceLanguage"] == lang)
     reference = tokens(ref, lang)
     chinese = "".join(c["chinese"] for c in captions)
     result = dict(

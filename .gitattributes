@@ -1,0 +1,2 @@
+# Keep upstream third-party notices byte-for-byte, including CRLF and spaces.
+Resources/Notices/Intel-*.txt -text -whitespace

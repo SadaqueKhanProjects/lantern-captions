@@ -1,0 +1,31 @@
+#!/bin/bash
+# Run from the project root. The caller supplies a fresh bundle Resources directory.
+set -euo pipefail
+export LC_ALL=C
+resources=${1:?Usage: stage-intel-python RESOURCES}
+cache=${2:-.build/intel-cache}
+release=https://github.com/astral-sh/python-build-standalone/releases/download/20261215
+base=cpython-3.11.18%2B20261215-x86_64-apple-darwin
+mkdir -p "$resources" "$cache"
+
+fetch() {
+    local file="$cache/$1" digest="$2"
+    if [[ ! -f "$file" ]]; then
+        curl -fsSL --retry 3 --max-time 240 "$release/$base-$1" -o "$file.part"
+        printf '%s  %s\n' "$digest" "$file.part" | shasum -a 256 -c -
+        mv "$file.part" "$file"
+    else
+        printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c -
+    fi
+}
+
+fetch install_only_stripped.tar.gz 56b1ed9e7e9a6b70e827026058a0fdba5bbaab843df22d0da376a05a99feea15
+# The matching full distribution carries the third-party dependency notices.
+fetch pgo%2Blto-full.tar.zst cf3a4cc881da72ed9c75afc58511249378f4bed5f9081f54dfb6c35d3b2e1ebf
+tar -xzf "$cache/install_only_stripped.tar.gz" -C "$resources" \
+    --exclude '*/site-packages' --exclude '*/ensurepip' --exclude '*/_tkinter*.so' \
+    --exclude '*/tkinter' --exclude '*/idlelib' --exclude '*/__pycache__' \
+    python/bin/python3.11 python/lib/python3.11
+tar -xf "$cache/pgo%2Blto-full.tar.zst" -C "$resources" python/licenses
+
+mv "$resources/python" "$resources/runtime"

@@ -1,0 +1,48 @@
+CTranslate2 4.6.0 for macOS x86_64, Intel runtimes and oneDNN
+
+The upstream build script pins Intel oneAPI Base Toolkit 2023.2.0 and oneDNN 3.1.1.
+https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.6.0/python/tools/prepare_build_environment_macos.sh
+Build script SHA-256 79108e2cd74d638e220dc1773dbf721d77a67296be1351cf3804486e459ce37a
+
+The bundled Intel OpenMP dylib and the Intel 2023.2.0 wheel share Mach-O UUID 8EEA90CE-F699-3011-A6A2-5B35E789610E and runtime version 5.0.20230428.
+The oneMKL build date embedded in libctranslate2.4.6.0.dylib is 20230613.
+
+mkl-static 2023.2.0
+https://pypi.org/pypi/mkl-static/2023.2.0/json
+https://files.pythonhosted.org/packages/6e/e8/662f316ec0333d533c603d3f9bba6b461153b1a5df1ae8eccd8130d619f9/mkl_static-2023.2.0-py2.py3-none-macosx_10_15_x86_64.macosx_11_0_x86_64.whl
+SHA-256 415f73602b1c1cadb4acb75dcd1403396c888f8422aa7270cb48745524b4eb7d
+  mkl_static-2023.2.0.dist-info/LICENSE.txt
+Intel-oneMKL-LICENSE.txt  SHA-256 7721633d0ddff43fae25ebfd405f8166a0ce730cbcec44f2f3ad9d5eb8ac9a6f
+
+intel-openmp 2023.2.0
+https://pypi.org/pypi/intel-openmp/2023.2.0/json
+https://files.pythonhosted.org/packages/fe/06/f05ece5295b96cd4fa617cbd0751c12886d41d8cf9e38ddcb3c59779256f/intel_openmp-2023.2.0-py2.py3-none-macosx_10_15_x86_64.macosx_11_0_x86_64.whl
+SHA-256 b937d37b3ce736be29c9740ff7396a88ce09438b484a81b4542ea066eb3021dd
+  intel_openmp-2023.2.0.data/data/licensing/compiler/openmp/third-party-programs.txt
+Intel-OpenMP-third-party-programs.txt  SHA-256 db84dcf1cdd450f7d10495f41027baed8a3d69388ceddb0bd97162e0c78ba655
+  intel_openmp-2023.2.0.dist-info/LICENSE.txt
+Intel-OpenMP-LICENSE.txt  SHA-256 4f22ba1dfcf3b6c34bc84c2f9a9d7e05ad84475558bb44574da7b6c381126fd7
+
+https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.6.0/LICENSE
+CTranslate2-LICENSE.txt  SHA-256 54aa79d9fe3c09e67a16dcd95b9e88676405a6ec174efda31036983cf7672ecb
+
+https://raw.githubusercontent.com/uxlfoundation/oneDNN/v3.1.1/LICENSE
+oneDNN-LICENSE.txt  SHA-256 dd12452e1ae11e3282271aa5895d8175296b83e936a027209f9399d26a407d0f
+
+https://raw.githubusercontent.com/uxlfoundation/oneDNN/v3.1.1/src/common/ittnotify/LICENSE.BSD
+oneDNN-ittnotify-LICENSE.BSD.txt  SHA-256 51e80f0261cdc1962e9b9a1c80f9aa6a7adf0b05f0f217caf59141f59b2ad1c1
+
+https://raw.githubusercontent.com/uxlfoundation/oneDNN/v3.1.1/src/cpu/x64/xbyak/COPYRIGHT
+oneDNN-xbyak-COPYRIGHT.txt  SHA-256 f8ddc1b38c2ba3d472abe83d66bd5bad6206e9fe50ac33ea3872069056beb8e2
+
+https://raw.githubusercontent.com/huggingface/tokenizers/v0.23.3/LICENSE
+Tokenizers-LICENSE.txt  SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+
+https://raw.githubusercontent.com/google/sentencepiece/v0.2.1/LICENSE
+SentencePiece-LICENSE.txt  SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+
+https://raw.githubusercontent.com/openai/whisper/main/LICENSE
+Whisper-LICENSE.txt  SHA-256 b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d
+
+https://raw.githubusercontent.com/snakers4/silero-vad/master/LICENSE
+Silero-VAD-LICENSE.txt  SHA-256 2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b

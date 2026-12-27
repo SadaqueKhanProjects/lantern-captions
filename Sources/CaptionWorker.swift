@@ -29,6 +29,13 @@ enum WorkerEvent: Decodable {
 
 /// One process and one pair of anonymous pipes per listening session.
 final class CaptionWorker {
+    // First use of the portable Intel runtime can include system checks of native libraries.
+    #if arch(x86_64)
+    static let startupSeconds = 150
+    #else
+    static let startupSeconds = 45
+    #endif
+
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -41,9 +48,16 @@ final class CaptionWorker {
     }
 
     func start(resources: URL) throws {
-        let path = try String(contentsOf: resources.appendingPathComponent("python-path"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        process.executableURL = URL(fileURLWithPath: path)
+        // The downloadable build carries its own interpreter and standard library.
+        // Local developer builds can still use their configured Python installation.
+        let runtime = resources.appendingPathComponent("runtime/bin/python3.11")
+        if FileManager.default.isExecutableFile(atPath: runtime.path) {
+            process.executableURL = runtime
+        } else {
+            let path = try String(contentsOf: resources.appendingPathComponent("python-path"), encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            process.executableURL = URL(fileURLWithPath: path)
+        }
         process.arguments = ["-I", "-B", "-S", resources.appendingPathComponent("worker.py").path,
                              "--models", resources.appendingPathComponent("models").path]
         process.currentDirectoryURL = resources

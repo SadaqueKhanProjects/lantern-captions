@@ -12,4 +12,5 @@ else
     sdk=$(xcrun --sdk macosx --show-sdk-path)
 fi
 mkdir -p .build
-exec "$compiler" -target arm64-apple-macosx14.0 -sdk "$sdk" -module-cache-path .build/modules -parse-as-library "$@"
+arch=${LANTERN_ARCH:-arm64}
+exec "$compiler" -target "$arch-apple-macosx14.0" -sdk "$sdk" -module-cache-path .build/modules -parse-as-library "$@"

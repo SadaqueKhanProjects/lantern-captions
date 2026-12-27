@@ -44,16 +44,6 @@ def install_packages(resources):
     )
 
 
-def install_models(resources):
-    models.install(Path("models"))
-    for group, files in [("whisper", models.WHISPER_FILES), ("translate", models.ARGOS_FILES)]:
-        for name in files:
-            # Only ship files covered by the setup checksums.
-            file = Path("models") / group / name
-            (resources / file.parent).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(file, resources / file)
-
-
 def compile_app(app):
     contents = app / "Contents"
     executable = contents / "MacOS/Lantern"
@@ -75,7 +65,7 @@ def compile_app(app):
     shutil.copytree("Resources/Notices", resources / "Notices")
     run("scripts/stage-intel-python", resources)
     install_packages(resources)
-    install_models(resources)
+    models.bundle(Path("models"), resources / "models")
     run(sys.executable, "scripts/dictionary.py", resources / "Dictionary.sqlite3")
     run("codesign", "--force", "--sign", "-", resources / "runtime/bin/python3.11")
     run("codesign", "--force", "--sign", "-", app)

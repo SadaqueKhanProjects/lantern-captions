@@ -9,7 +9,7 @@ private let examples = [
     Caption(english: "It's a piece of cake.", chinese: "这太简单了！",
             pinyin: "Zhè tài jiǎn dān le!", lagMs: 0, literal: "This is so easy!"),
     Caption(english: "It's up to you.", chinese: "你决定吧。",
-            pinyin: "Nǐ jué dìng ba.", lagMs: 0, literal: "You decide."),
+            pinyin: "Nǐ jué dìng ba.", lagMs: 0, literal: "You decide.", sourceLanguage: "ko"),
     Caption(english: "I'm running late.", chinese: "我快迟到了。",
             pinyin: "Wǒ kuài chí dào le.", lagMs: 0, literal: "I'm about to be late.")
 ].map { HistoryLine(caption: $0) }
@@ -189,14 +189,20 @@ struct CaptionView: View {
         VStack(spacing: 12) {
             if session.phase == .loading || session.phase == .requesting {
                 ProgressView().controlSize(.small)
-                Text(session.phase == .loading ? "Preparing English and Mandarin…" : "Allow system audio access to begin.")
+                Text(session.phase == .loading ? "Preparing captions…" : "Allow system audio access to begin.")
             } else {
                 Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(amber)
-                Text(session.active ? (session.hasSound ? "Listening for English…" : "Play a video with English audio.") :
-                    "Start listening to begin a new session.")
+                if session.active {
+                    Text(session.hasSound ? "Listening for dialogue…" : "Play a video to begin.")
+                    Text("Lantern automatically detects English or Korean.")
+                        .font(.callout).foregroundStyle(muted)
+                } else {
+                    Text("Start listening to begin a new session.")
+                }
             }
         }
         .font(.system(size: 15)).foregroundStyle(muted)
+        .multilineTextAlignment(.center).padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -212,12 +218,13 @@ struct CaptionView: View {
     }
 
     private var statusTitle: String {
-        if example { return "English → Mandarin" }
+        if example { return "Auto-detect" }
         if reviewing { return session.stoppedForInactivity ? "Missed check-in" : "Stopped" }
         return session.phase.rawValue
     }
 
     private var statusDetail: String {
+        if example { return "English or Korean" }
         if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live && !session.hasSound { return "Waiting for audio" }
@@ -329,6 +336,7 @@ func tool(_ icon: String, _ hint: String, _ active: Bool = false,
 struct CaptionText: View {
     let caption: Caption
     let scale: Double
+    let englishVisible: Bool
     @Binding var revealed: UUID?
     var highlight: CaptionWord? = nil
     @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
@@ -342,14 +350,13 @@ struct CaptionText: View {
             + Text(verbatim: String(text[range.upperBound...]))
     }
 
-    @AppStorage("english") private var showEnglish = true
     @AppStorage("hanzi") private var showChinese = true
     @AppStorage("pinyin") private var showPinyin = true
 
     var body: some View {
         text(scale)
-        .task(id: mode == .learning && showEnglish ? caption.id : nil) {
-            guard mode == .learning && showEnglish else { return }
+        .task(id: mode == .learning && englishVisible ? caption.id : nil) {
+            guard mode == .learning && englishVisible else { return }
             if let words = try? await MandarinDictionary.shared.words(for: caption), !Task.isCancelled {
                 order = StudyGloss.wordOrder(words)
             }
@@ -357,8 +364,7 @@ struct CaptionText: View {
     }
 
     private func text(_ scale: Double) -> some View {
-        let english = mode.englishVisible(enabled: showEnglish, caption: caption.id, revealed: revealed)
-        return VStack(alignment: .leading, spacing: 10 * scale) {
+        VStack(alignment: .leading, spacing: 10 * scale) {
             if showPinyin || mode == .immersion {
                 emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
                     .foregroundStyle(amber).lineSpacing(3).textSelection(.enabled)
@@ -367,17 +373,17 @@ struct CaptionText: View {
                 emphasized(caption.chinese, highlight?.characterRange).font(.system(size: 29 * scale, weight: .medium))
                     .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
             }
-            if english {
+            if englishVisible {
                 Text(caption.english).font(.system(size: 17 * scale))
                     .foregroundStyle(Color(white: 0.79)).lineSpacing(2).textSelection(.enabled)
             }
-            if mode == .learning && english {
+            if mode == .learning && englishVisible {
                 StudyNote(caption: caption, scale: scale, order: order, preferOrder: $preferOrder)
             } else if mode == .immersion {
                 Button {
-                    revealed = english ? nil : caption.id
+                    revealed = englishVisible ? nil : caption.id
                 } label: {
-                    Label(english ? "Hide English" : "Show English", systemImage: english ? "eye.slash" : "eye")
+                    Label(englishVisible ? "Hide English" : "Show English", systemImage: englishVisible ? "eye.slash" : "eye")
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .foregroundStyle(mint).background(mint.opacity(0.1), in: Capsule())

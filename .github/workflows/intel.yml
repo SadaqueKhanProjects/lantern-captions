@@ -44,3 +44,5 @@ jobs:
           scripts/test-history
       - name: Stream synthetic speech through the extracted app
         run: scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
+      - name: Check English and Korean switching in the same session
+        run: scripts/test-korean ".build/Intel Download/Lantern.app/Contents/Resources"

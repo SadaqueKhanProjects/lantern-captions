@@ -8,9 +8,126 @@ from unittest.mock import Mock, call, patch
 import numpy as np
 
 from engine.worker import (
-    BATCH, FRAME, RATE, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, join_tokens, live_phrases, model_input, pcm_blocks, phrases, run, to_pinyin, translate,
+    BATCH, FRAME, RATE, KoreanSpeech, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
+    feed, input_language, join_tokens, live_phrases, model_input, pcm_blocks, phrases, run, to_pinyin, translate,
 )
+
+
+def fake_models():
+    model = Models.__new__(Models)
+    model.speech, model.tokenizer, model.translator = Mock(), Mock(), Mock()
+    model.korean = Mock()
+    model.korean.detect.return_value = "en", None
+    model.language = None
+    return model
+
+
+class BilingualTests(unittest.TestCase):
+    def test_warm_up_never_sets_language_or_decodes_a_caption(self):
+        model = fake_models()
+        model.language = None
+        model.warm_up()
+        self.assertIsNone(model.language)
+        self.assertFalse(model.korean.detect.call_args.args[0].any())
+        self.assertFalse(model.speech.encode_english.call_args.args[0].any())
+        model.speech.recognize.assert_not_called()
+        model.korean.to_english.assert_not_called()
+
+    def test_slow_detection_and_backlog_reduce_english_padding_per_phrase(self):
+        model = fake_models()
+        model.speech.recognize.return_value = "Thank you."
+        for elapsed, available, compact in [(0.5, True, True), (0.1, False, True), (0.1, True, False)]:
+            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
+                model.caption(None, continuous=False, can_refine=lambda: available)
+            self.assertEqual(model.speech.recognize.call_args.kwargs["compact"], compact)
+
+    def test_switches_on_clear_speech_and_uses_context_for_short_replies(self):
+        def detect(en, ko, prior, seconds=1):
+            return input_language({"<|en|>": en, "<|ko|>": ko}, prior, seconds)
+
+        self.assertEqual(detect(0.01, 0.97, "en"), "ko")
+        self.assertEqual(detect(0.94, 0.05, "ko"), "en")
+        self.assertEqual(detect(0.3, 0.1, "ko", 0.5), "ko")
+        self.assertEqual(detect(0.3, 0.1, None, 0.5), "en")
+        self.assertEqual(detect(0.3, 0.1, "ko", 2.4), "en")
+        self.assertEqual(detect(0.47, 0.006, "ko"), "en")
+
+    def test_korean_reuses_encoder_and_translates_only_into_study_languages(self):
+        model = fake_models()
+        korean = model.korean = KoreanSpeech.__new__(KoreanSpeech)
+        korean.decoder, korean.tokenizer, korean.translator = Mock(), Mock(), Mock()
+        whisper = korean.decoder.whisper
+        whisper.feature_extractor.return_value = np.zeros((80, 420), dtype=np.float32)
+        whisper.model.detect_language.return_value = [[("<|ko|>", 0.96)]]
+        korean.decoder.decode.return_value = [Reading("정말 감사합니다.", -0.15)]
+        korean.tokenizer.encode.return_value = ["▁정말", "▁감사합니다", "."]
+        korean.translator.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["▁Thank", "▁you", "▁very", "▁much", "."]])
+        ]
+        caption = model.caption(np.ones(RATE), continuous=False, can_refine=lambda: True)
+        self.assertEqual(caption["sourceLanguage"], "ko")
+        self.assertEqual(caption["english"], "Thank you very much.")
+        self.assertEqual(caption["chinese"], "太感谢你了！")
+        self.assertEqual(caption["pinyin"], "Tài gǎn xiè nǐ le！")
+        self.assertEqual(caption["literal"], "Thank you so much!")
+        model.speech.recognize.assert_not_called()
+        whisper.encode.assert_called_once()
+        whisper.model.detect_language.assert_called_once_with(whisper.encode.return_value)
+        korean.decoder.decode.assert_called_once_with(whisper.encode.return_value, 3)
+        korean.tokenizer.encode.assert_called_once_with("정말 감사합니다.", out_type=str)
+        self.assertEqual(korean.translator.translate_batch.call_args.args[0],
+                         [["▁정말", "▁감사합니다", ".", "</s>"]])
+
+    def test_korean_translation_variants_keep_the_same_mandarin_meaning(self):
+        model = fake_models()
+        model.korean.detect.return_value = ("ko", None)
+        for text in ("There's a lot of rain out here.", "There's a lot of rain out there.",
+                     "It's raining heavily outside."):
+            with self.subTest(text=text):
+                model.korean.to_english.return_value = text
+                caption = model.caption(None, continuous=True, can_refine=lambda: True)
+                self.assertEqual(caption["english"], text)
+                self.assertEqual(caption["chinese"], "外面雨下得很大。")
+                self.assertEqual(caption["pinyin"], "Wài miàn yǔ xià de hěn dà。")
+                self.assertEqual(caption["literal"], "It's raining hard outside.")
+        model.translator.translate_batch.assert_not_called()
+
+    def test_uncertain_korean_cannot_leak_into_english_or_next_prompt(self):
+        korean = KoreanSpeech.__new__(KoreanSpeech)
+        korean.decoder, korean.tokenizer, korean.translator = Mock(), Mock(), Mock()
+        for readings in ([], [Reading("noise", -0.4)]):
+            korean.decoder.decode.return_value = readings
+            self.assertIsNone(korean.to_english("enc", lambda: True))
+        korean.translator.translate_batch.assert_not_called()
+        korean.decoder.decode.return_value = [Reading("커피 드시겠어요.", -0.14)]
+        korean.tokenizer.encode.return_value = ["커피"]
+        korean.translator.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["커피", "▁please"], ["<unk>"], ["…"]])
+        ]
+        self.assertIsNone(korean.to_english("enc", lambda: False))
+        korean.tokenizer.encode.assert_called_with("커피 드시겠어요?", out_type=str)
+        korean.decoder.decode.assert_called_with("enc", 1)
+        self.assertEqual(korean.translator.translate_batch.call_args.kwargs["beam_size"], 1)
+
+    def test_switch_gap_and_rejected_line_reset_context(self):
+        model = fake_models()
+        model.language = "en"
+        model.speech.previous = Reading("Look at the menu.", -0.05)
+        model.speech.recognize.return_value = "I'm running late."
+        model.korean.detect.side_effect = [("ko", 1), ("en", 2), ("ko", 3), ("ko", 4)]
+        model.korean.to_english.side_effect = ["It's a piece of cake.", None, "It's up to you."]
+        budget = lambda: True
+        ko = model.caption(None, continuous=True, can_refine=budget)
+        self.assertEqual(ko["chinese"], "这太简单了！")
+        self.assertIsNone(model.speech.previous)
+        en = model.caption(None, continuous=True, can_refine=budget)
+        model.speech.recognize.assert_called_once_with(None, False, budget, compact=False)
+        self.assertEqual(en["sourceLanguage"], "en")
+        self.assertIsNone(model.caption(None, continuous=False, can_refine=budget))
+        self.assertIsNone(model.language)
+        self.assertEqual(model.caption(None, continuous=True, can_refine=budget)["sourceLanguage"], "ko")
+        self.assertEqual(model.korean.detect.call_args_list,
+                         [call(None, "en"), call(None, "ko"), call(None, None), call(None, None)])
 
 
 class RenderingTests(unittest.TestCase):
@@ -37,11 +154,10 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(to_pinyin("没事儿，快点儿！"), "Méi shìr， kuài diǎnr！")
 
     def test_natural_english_and_literal_meaning_stay_distinct(self):
-        model = Models.__new__(Models)
-        model.speech, model.tokenizer, model.translator = Mock(), Mock(), Mock()
+        model = fake_models()
         model.speech.recognize.return_value = "I'm running late."
         caption = model.caption(None, continuous=False, can_refine=lambda: True)
-        self.assertEqual(caption, {"english": "I'm running late.", "chinese": "我快迟到了。",
+        self.assertEqual(caption, {"sourceLanguage": "en", "english": "I'm running late.", "chinese": "我快迟到了。",
                                    "pinyin": "Wǒ kuài chí dào le。", "literal": "I'm about to be late."})
         model.translator.translate_batch.assert_not_called()
 
@@ -86,10 +202,19 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(translate("Don't open the window!", Mock(), t, refine=False), ("别开窗！", None))
         self.assertEqual(t.translate_batch.call_args.kwargs["beam_size"], 2)
 
+    def test_avoid_translation_loops_and_extra_punctuation(self):
+        translator = Mock()
+        translator.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["你在哪里，你在哪里"], ["你在哪里?。"]], scores=[-0.2, -0.3])
+        ]
+        self.assertEqual(translate("Where are you?", Mock(), translator), ("你在哪里？", None))
+        self.assertEqual(translate("Where are you, where are you?", Mock(), translator),
+                         ("你在哪里，你在哪里？", None))
+
     @patch("engine.worker.interpret")
     def test_translation_context_uses_only_the_previous_clear_phrase(self, interpret):
-        model = Models.__new__(Models)
-        model.speech, model.tokenizer, model.translator = Mock(), None, None
+        model = fake_models()
+        model.language = "en"
         model.speech.previous = Reading("Look at the menu.", -0.1)
         model.speech.recognize.return_value = "What's that? It's a piece of cake."
         interpret.side_effect = [("那是什么？", "What is that?"), ("那是块蛋糕。", "It's a slice of cake.")] * 2
@@ -122,6 +247,16 @@ class RecognitionTests(unittest.TestCase):
         self.decoder.whisper = self.whisper
         self.decoder.previous = self.previous
         self.decoder.decode = Mock(return_value=[self.first, self.alternative])
+
+    def test_compact_padding_preserves_the_longest_merged_phrase(self):
+        features = np.ones((80, 450))
+        self.whisper.feature_extractor.return_value = features
+        for compact, frames in [(True, 1200), (False, 2200)]:
+            self.decoder.encode_english(self.audio, compact)
+            padded = self.whisper.encode.call_args.args[0]
+            self.assertEqual(padded.shape, (80, frames))
+            np.testing.assert_array_equal(padded[:, :450], features)
+            self.assertFalse(padded[:, 450:].any())
 
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]

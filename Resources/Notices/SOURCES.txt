@@ -46,3 +46,14 @@ Whisper-LICENSE.txt  SHA-256 b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57
 
 https://raw.githubusercontent.com/snakers4/silero-vad/master/LICENSE
 Silero-VAD-LICENSE.txt  SHA-256 2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b
+
+Multilingual Whisper base, converted by SYSTRAN
+https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
+The OpenAI Whisper MIT licence above applies to both speech models.
+
+Helsinki-NLP OPUS-MT Korean to English, INT8 conversion by manancode
+https://huggingface.co/Helsinki-NLP/opus-mt-ko-en/tree/e42d1f41b66194e6d10512f8a27bebc1f4f5097e
+https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d
+https://www.apache.org/licenses/LICENSE-2.0.txt
+The Apache License, Version 2.0 matches SentencePiece-LICENSE.txt above.
+Per-file SHA-256 checksums for each model are pinned in scripts/models.py.

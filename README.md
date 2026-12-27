@@ -1,16 +1,16 @@
 # Lantern Captions
 
-Watch an English video with **tone-marked pinyin**, Simplified Chinese and the original English in a floating Mac window. Lantern listens to system playback, so you can use a browser, a local player or headphones without installing a Chrome extension or changing the audio output.
+Practise Mandarin while watching **English or Korean** videos. A floating Mac window shows tone-marked pinyin, Simplified Chinese and an English caption. Lantern listens to system playback, so you can use a browser, a local player or headphones without installing a Chrome extension or changing the audio output.
 
 <img src="docs/lantern.png" width="652" alt="Learning mode with pinyin, 我快迟到了, the original English, its literal meaning and four dictionary entries">
 
 ## Download for Intel Macs
 
-[Download Lantern 1.7 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.7.0/Lantern-1.7-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.7.0)
+[Download Lantern 1.8 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.8.0/Lantern-1.8-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.8.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.7 removes verified older transcript files from that folder and keeps only recent captions in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.8 removes verified older transcript files from that folder and keeps only recent captions in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -20,7 +20,7 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 
 1. Open **Lantern.app** and drag the title bar beside the video. Try scrolling through the four examples in **Preview**. Capture is off. The examples disappear when you start listening.
 2. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
-3. Wait for **Listening** and play English dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
+3. Wait for **Listening** and play English or Korean dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
 4. Click **Stop** to finish a session. Lantern stops capturing audio and adds the final phrase. Leave the window open to scroll, search and review words in the dictionary.
 5. Click **New session** when you are ready to clear the previous captions. They disappear as soon as Lantern reaches **Listening**, even before the first new sentence. If you cancel during setup or the connection fails, you can still review the previous session.
 
@@ -41,14 +41,24 @@ The timer starts when listening begins, including silent playback. A separate wi
 
 The panel resizes from its edges. When a caption is taller than the window, Lantern shows its beginning so you can read the pinyin first. Scroll down to see the rest. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
 
+## Watch a Korean drama
+
+Click **Start listening** as usual. Lantern detects the language of each phrase, so you can switch between English and Korean in one session. There is no language setting to change.
+
+For Korean dialogue, **From Korean** marks a translated English line. The dictionary and learning notes explain the Mandarin. When English is hidden, the label is hidden too. You can use **Show English** in Immersion to reveal the translation.
+
+<img src="docs/korean.png" width="652" alt="Learning mode showing a Korean line translated to Why did you lie to me, with Mandarin, pinyin and the Mandarin dictionary">
+
+The speech and translation models run on your Mac. Very short replies, rapid switches inside one sentence, simultaneous voices and music can confuse detection. Korean passes through English on the way to Mandarin, so a mistake in either step can affect the final caption.
+
 ## Choose how to study
 
 Every mode uses the same conversational Mandarin. Choose a mode at the top of the window. Lantern remembers your choice next time.
 
 | Mode | What you see |
 | --- | --- |
-| **Learning** (default) | Pinyin, characters, the English dialogue, a study note and the dictionary. |
-| **Natural** | A compact caption with pinyin, characters and the original English. You can open the dictionary separately. |
+| **Learning** (default) | Pinyin, characters, the English line, a study note and the dictionary. |
+| **Natural** | A compact caption with pinyin, characters and English. You can open the dictionary separately. |
 | **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. Search uses only Chinese and pinyin. |
 
 <img src="docs/immersion.png" width="652" alt="Immersion with a Show English button under each sentence">
@@ -90,7 +100,7 @@ The Intel release uses [a separate dependency lock](engine/requirements-intel.tx
 
 ## Install from source on Apple silicon
 
-Tested on Apple silicon running macOS 14.4 with the Xcode 15.4 toolchain and Python 3.13. Use a Mac with macOS 14 or later, the macOS 14.5 SDK or newer, Python 3.13 with venv and about 2 GB of free storage. Run the following from the repository root.
+Tested on Apple silicon running macOS 14.4 with the Xcode 15.4 toolchain and Python 3.13. Use a Mac with macOS 14 or later, the macOS 14.5 SDK or newer, Python 3.13 with venv and about 3 GB of free storage. Run the following from the repository root.
 
 ```sh
 PYTHON=python3.13 scripts/setup
@@ -113,9 +123,9 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 3.6 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
 
-Lantern checks up to three possible English readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
+For English speech, Lantern checks up to three possible readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
-The previous line is held in memory for this check. A pause of two seconds or more, skipped speech or a new listening session breaks the connection. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
+The previous line is held in memory for this check. A language switch, a pause of two seconds or more, skipped speech or a new listening session clears that context. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
 
 Lantern recognises some idioms, slang and short replies. “It's a piece of cake” can become **这太简单了！** when something is easy, or **这是一块蛋糕。** in a conversation about dessert. A setback such as missing the last train can make “Oh, great” come out as **这下可好了！** Lantern uses the words and recent context for these cues. It cannot reliably recognise sarcasm from a voice alone.
 
@@ -124,15 +134,15 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper base.en, CTranslate2 with Argos English to Chinese, and pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
+2. [worker.py](engine/worker.py) uses Silero to find speech. Multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. Both paths share the Argos English-to-Chinese model and pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and temporary captions. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CaptionFeed.swift](Sources/CaptionFeed.swift) tracks the visible sentences. [FeedCursor.swift](Sources/FeedCursor.swift) coordinates scrolling, selection and search.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
-[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c) and Argos English to Chinese 1.9. The translation package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
+[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c), [multilingual Whisper](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66), the [INT8 conversion](https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d) of [Helsinki-NLP OPUS-MT Korean to English](https://huggingface.co/Helsinki-NLP/opus-mt-ko-en) and Argos English to Chinese 1.9. The Korean model uses the Apache 2.0 licence. See the [bundled notices](Resources/Notices/README.txt). The Argos package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
 
 ## Verification
 
-Run these checks after setup and build. The last command uses the local Samantha voice to synthesize a short English sample under `.build`. It streams that sample silently through the Swift pipes and packaged models, leaving the input open to simulate a paused video.
+Run these checks after setup and build. The playback test streams synthetic English through the Swift pipes and packaged models. The Korean test uses the local Samantha and Yuna voices to check both language switches, English meaning, Mandarin and pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
 
 ```sh
 .venv/bin/python -m unittest discover -s engine/tests -v
@@ -143,6 +153,7 @@ scripts/swiftc -warnings-as-errors Sources/SystemAudio.swift Tests/SystemAudioTe
 scripts/test-history
 codesign --verify --strict .build/Lantern.app
 scripts/test-playback
+scripts/test-korean
 ```
 
 For a separate English accuracy check, run `.venv/bin/python -m Tests.evaluate_speech`. This generates 40 original lines in pairs at 165–240 words per minute using local macOS voices. It needs Samantha, Daniel, Karen, Moira, Rishi and Tessa. It uses Kate (Enhanced) if installed. Twelve lines include deterministic background noise. The script counts insertions, deletions and substitutions across 375 reference words, ignoring capitalisation and most punctuation. It counts differences such as “seven” and “7”. Voice versions and model runtimes can change results.
@@ -152,13 +163,14 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.7-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.8-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio
 LANTERN_ARCH=x86_64 scripts/test-history
 LANTERN_ARCH=x86_64 scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
 LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
+scripts/test-korean ".build/Intel Download/Lantern.app/Contents/Resources"
 ```
 
-To check live capture after granting access, play a familiar English clip, pause it, resume, and stop Lantern. Confirm that the waveform reacts to playback, the three lines correspond to the dialogue, and no new captions appear after Stop.
+To check live capture after granting access, play English dialogue, switch to a Korean clip and switch back. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the highlighted Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty feed.

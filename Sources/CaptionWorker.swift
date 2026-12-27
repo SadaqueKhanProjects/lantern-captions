@@ -7,16 +7,19 @@ struct Caption: Decodable, Identifiable {
     let pinyin: String
     let lagMs: Int
     let literal: String?
+    let sourceLanguage: String?
 
-    init(english: String, chinese: String, pinyin: String, lagMs: Int, literal: String? = nil) {
+    init(english: String, chinese: String, pinyin: String, lagMs: Int, literal: String? = nil,
+         sourceLanguage: String? = nil) {
         self.english = english
         self.chinese = chinese
         self.pinyin = pinyin
         self.lagMs = lagMs
         self.literal = literal
+        self.sourceLanguage = sourceLanguage
     }
 
-    private enum CodingKeys: String, CodingKey { case english, chinese, pinyin, lagMs, literal }
+    private enum CodingKeys: String, CodingKey { case english, chinese, pinyin, lagMs, literal, sourceLanguage }
 }
 
 enum WorkerEvent: Decodable {

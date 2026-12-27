@@ -15,6 +15,10 @@ from time import monotonic
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+# The two speech models and translators take turns. Let idle OpenMP
+# workers yield their cores to the next model and to the video player.
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+os.environ.setdefault("KMP_BLOCKTIME", "0")
 
 # Keep native diagnostics (notably Intel MKL warnings written directly to
 # descriptor 1) out of the app's JSON stream, even during model imports.
@@ -56,7 +60,7 @@ def to_pinyin(chinese):
         index = len(lazy_pinyin(chinese[:match.end()])) - 1
         if 0 <= index < len(syllables) and syllables[index] == "dé":
             syllables[index] = "děi"
-    for match in re.finditer(r"[贵跑做讲说唱学写听吃忙累]得(?=太|很|好|快|慢|真|要命|不错|清楚)", chinese):
+    for match in re.finditer(r"[贵跑做讲说唱学写听吃忙累下]得(?=太|很|好|快|慢|真|要命|不错|清楚)", chinese):
         index = len(lazy_pinyin(chinese[:match.end()])) - 1
         if 0 <= index < len(syllables) and syllables[index] == "dé":
             syllables[index] = "de"
@@ -84,6 +88,7 @@ def join_tokens(tokens):
         text = re.sub(r"\.(?![0-9])", "。", text)
         text = re.sub(r",(?![0-9])", "，", text)
         text = text.translate(str.maketrans("?!", "？！"))
+        text = re.sub(r"([？！])。+", r"\1", text)
     return text
 
 
@@ -183,12 +188,15 @@ def phrases(blocks, vad):
 
 def spoken_rendering(sentence, result):
     """Prefer intact, conversational model alternatives when their scores are close."""
+    repeated_source = re.search(r"\b(\w+(?: \w+){1,5})\b[\s,.!?]+\1\b", sentence, re.I)
+
     def rank(pair):
         text, score = pair
         # Avoid broken output and formal written variants in conversational subtitles.
         damaged = not text or "<unk>" in text or not re.search("[一-鿿]", text)
         formal = re.search("阁下|贵方|本人认为|吾乃|汝|亦非|故而|兹|在此声明|请勿", text)
-        return (not damaged, score - (0.15 if formal else 0))
+        loop = not repeated_source and re.search(r"([一-鿿]{4,})[，。？！、\s]+\1", text)
+        return (not damaged, not loop, score - (0.15 if formal else 0))
 
     choices = [(join_tokens(tokens), score) for tokens, score in zip(result.hypotheses, result.scores)]
     text = max(choices, key=rank)[0].replace("<unk>", "…")
@@ -300,14 +308,15 @@ def close_alternatives(readings, previous):
 
 
 class SpeechDecoder:
-    """Decode one short English window. Encode once, even for a context check."""
+    """Decode a short window, sharing encoded features across hypotheses."""
 
-    def __init__(self, whisper):
+    def __init__(self, whisper, language="en"):
         from faster_whisper.tokenizer import Tokenizer
         from faster_whisper.transcribe import get_suppressed_tokens
 
         self.whisper = whisper
-        self.tokens = Tokenizer(whisper.hf_tokenizer, multilingual=False)
+        self.tokens = Tokenizer(whisper.hf_tokenizer, multilingual=whisper.model.is_multilingual,
+                                language=language, task="transcribe")
         self.suppressed = get_suppressed_tokens(self.tokens, [-1])
         self.previous = None
 
@@ -332,12 +341,18 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def recognize(self, audio, continuous, can_refine):
+    def encode_english(self, audio, compact):
         from faster_whisper.audio import pad_or_trim
 
+        # Even a merged phrase lasts at most 4.5 s. Only the trailing
+        # silence changes when the language pass is slow or audio queues up.
+        features = self.whisper.feature_extractor(audio)
+        return self.whisper.encode(pad_or_trim(features, length=1200 if compact else 2200))
+
+    def recognize(self, audio, continuous, can_refine, *, compact=False):
         previous = self.previous if continuous else None
         self.previous = None
-        encoded = self.whisper.encode(pad_or_trim(self.whisper.feature_extractor(audio)))
+        encoded = self.encode_english(audio, compact)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if not readings:
@@ -360,6 +375,63 @@ class SpeechDecoder:
         return best.text
 
 
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+
+
+def input_language(scores, previous, seconds):
+    """Decide afresh for every phrase, with a tie-break for short replies."""
+    english = scores.get("<|en|>", 0)
+    korean = scores.get("<|ko|>", 0)
+    if korean >= 0.5 or (korean >= 0.12 and korean > 2 * english):
+        return "ko"
+    if previous == "ko" and seconds < 1.25 and english < 0.55 and korean >= 0.02:
+        return "ko"
+    return "en"
+
+
+class KoreanSpeech:
+    """Detect the source and reuse the same encoder output for Korean ASR."""
+
+    def __init__(self, whisper, tokenizer, translator):
+        self.decoder = SpeechDecoder(whisper, language="ko")
+        self.tokenizer = tokenizer
+        self.translator = translator
+
+    def detect(self, audio, previous):
+        from faster_whisper.audio import pad_or_trim
+
+        whisper = self.decoder.whisper
+        # Even merged phrases are at most 4.5 s. Avoid encoding 30 s of
+        # mostly silence for language detection on every English line.
+        # A little leading silence protects initials when a line begins at
+        # the very first audio sample. Padding adds no playback delay.
+        features = whisper.feature_extractor(np.pad(audio, (RATE // 5, 0)))
+        encoded = whisper.encode(pad_or_trim(features, length=600))
+        scores = dict(whisper.model.detect_language(encoded)[0])
+        return input_language(scores, previous, len(audio) / RATE), encoded
+
+    def to_english(self, encoded, can_refine):
+        readings = self.decoder.decode(encoded, 3 if can_refine() else 1)
+        if not readings or not HANGUL.search(readings[0].text):
+            return None
+        text = readings[0].text
+        # Polite offers and suggestions can lose the question mark at a cut.
+        if text.rstrip(".").endswith(("시겠어요", "실래요", "까요", "습니까")):
+            text = text.rstrip(".") + "?"
+        # The converted Marian model expects an explicit end-of-source token.
+        source = self.tokenizer.encode(text, out_type=str) + ["</s>"]
+        width = 3 if can_refine() else 1
+        result = self.translator.translate_batch(
+            [source], beam_size=width, num_hypotheses=width, max_decoding_length=64,
+            no_repeat_ngram_size=5,
+        )[0]
+        for pieces in result.hypotheses:
+            line = "".join(pieces).replace("▁", " ").strip()
+            if line and "<unk>" not in line and not HANGUL.search(line) and re.search(r"[A-Za-z0-9]", line):
+                return line
+        return None
+
+
 class Models:
     def __init__(self, root):
         import onnxruntime
@@ -371,13 +443,21 @@ class Models:
         from faster_whisper.vad import get_vad_model
 
         self.vad = get_vad_model()
-        speech = root / "whisper"
-        if not (speech / "tokenizer.json").is_file():
-            raise FileNotFoundError("Missing local speech tokenizer")
-        self.speech = SpeechDecoder(WhisperModel(
-            str(speech), device="cpu", compute_type="int8",
-            cpu_threads=4, local_files_only=True,
-        ))
+
+        def speech_model(folder):
+            path = root / folder
+            if not (path / "tokenizer.json").is_file():
+                raise FileNotFoundError("Missing local speech tokenizer")
+            return WhisperModel(str(path), device="cpu", compute_type="int8",
+                                cpu_threads=4, local_files_only=True)
+
+        self.speech = SpeechDecoder(speech_model("whisper"))
+        self.korean = KoreanSpeech(
+            speech_model("multilingual"),
+            sentencepiece.SentencePieceProcessor(model_file=str(root / "korean/source.spm")),
+            ctranslate2.Translator(str(root / "korean"), device="cpu", compute_type="int8", intra_threads=1),
+        )
+        self.language = None
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
             str(translation / "model"), device="cpu", compute_type="int8", intra_threads=3,
@@ -386,9 +466,27 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
+    def warm_up(self):
+        # Initialize both encoders before the app starts sending live audio.
+        silence = np.zeros(RATE // 4, dtype=np.float32)
+        self.korean.detect(silence, None)
+        self.speech.encode_english(silence, compact=True)
+
     def caption(self, audio, *, continuous, can_refine):
-        previous = self.speech.previous if continuous else None
-        english = self.speech.recognize(audio, continuous, can_refine)
+        prior = self.language if continuous else None
+        start = monotonic()
+        language, encoded = self.korean.detect(audio, prior)
+        self.language = None
+        # A translated line must never bias the next English transcription.
+        previous = self.speech.previous if prior == language == "en" else None
+        if language == "ko":
+            self.speech.previous = None
+            english = self.korean.to_english(encoded, can_refine)
+        else:
+            # A 600-frame detection pass taking a quarter of the refinement
+            # budget leaves little time for a full 2,200-frame English pass.
+            compact = monotonic() - start >= REFINE_LAG / 4 or not can_refine()
+            english = self.speech.recognize(audio, prior == "en", can_refine, compact=compact)
         if not english:
             return None
 
@@ -397,7 +495,9 @@ class Models:
         if not chinese:
             self.speech.previous = None
             return None
-        return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal)
+        self.language = language
+        return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal,
+                    sourceLanguage=language)
 
 
 def feed(source, pending, eof):
@@ -492,6 +592,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         models = Models(args.models)
+        models.warm_up()
     except Exception:
         emit("error", message="Could not load the local language models. Run setup again.")
         sys.exit(1)

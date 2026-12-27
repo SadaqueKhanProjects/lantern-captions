@@ -4,6 +4,18 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 <img src="docs/lantern.png" width="422" alt="Lantern preview showing Wǒ men jīn tiān qù nǎ lǐ, 我们今天去哪里 and Where are we going today?">
 
+## Download for Intel Macs
+
+[Download Lantern 1.0 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.0.0/Lantern-1.0-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.0.0)
+
+The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
+
+1. Unzip the download and move **Lantern.app** to **Applications**.
+2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
+3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
+
+The Intel app launched and processed synthetic speech under Rosetta on Apple silicon. Physical Intel playback speeds and individual streaming services remain unverified.
+
 ## Watch a video
 
 1. Open **Lantern.app** and drag the title bar beside the video. The initial sample is a preview. Capture is off.
@@ -20,7 +32,13 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 The panel resizes from its edges. Long phrases shrink to fit, then scroll if necessary. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
 
-## Install from source
+## Build the Intel ZIP from source
+
+Use Xcode with the macOS 14.5 SDK or newer and Python 3.13 with pip. Run `python3 scripts/build-intel` from the repository root. The build downloads pinned standalone Python archives, checks wheel and model hashes, validates the Intel libraries and writes the ZIP and SHA-256 file into `.build`. It does not change the installed app.
+
+The Intel release uses [a separate dependency lock](engine/requirements-intel.txt) and includes [upstream notices](Resources/Notices/README.txt). Its adapted faster-whisper module accepts PCM arrays only. The native audio path provides the arrays and needs no file decoder.
+
+## Install from source on Apple silicon
 
 Tested on Apple silicon running macOS 14.4 with the Xcode 15.4 toolchain and Python 3.13. Use a Mac with macOS 14 or later, the macOS 14.5 SDK or newer, Python 3.13 with venv and about 2 GB of free storage. Run the following from the repository root.
 
@@ -66,5 +84,15 @@ scripts/test-playback
 ```
 
 On the development Mac, the 11 Python tests and native audio conversion checks passed. A 53.7-second test repeated the five-sentence sample seven times with half-second gaps through the installed worker. All 28 expected caption groups arrived. Median time from the estimated end of speech to the result was 1.36 seconds, with a 4.58-second maximum. These measurements exclude startup, system capture and window drawing. They do not establish accuracy on unfamiliar dialogue or performance in a particular player.
+
+To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
+
+```sh
+ditto -x -k .build/Lantern-1.0-Intel.zip ".build/Intel Download"
+python3 scripts/check-intel ".build/Intel Download/Lantern.app"
+LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
+.build/intel-audio
+LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
+```
 
 To check live capture after granting access, play a familiar English clip, pause it, resume, and stop Lantern. Confirm that the waveform reacts to playback, the three lines correspond to the dialogue, and no new captions appear after Stop.

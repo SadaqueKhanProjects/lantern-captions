@@ -4,6 +4,8 @@ Practise Mandarin while watching **English, Korean or Mandarin** videos. A float
 
 <img src="docs/lantern.png" width="652" alt="Learning mode with pinyin, 我快迟到了, the original English, its literal meaning and four dictionary entries">
 
+[Follow a caption through the code](docs/architecture.md) · [Contributor and agent checks](AGENTS.md) · [Review a transcript](docs/agent-review.md)
+
 ## Download for Intel Macs
 
 [Download Lantern 1.11 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.11.0/Lantern-1.11-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.11.0)
@@ -116,8 +118,9 @@ Tested on Apple silicon running macOS 14.4 with the Xcode 15.4 toolchain and Pyt
 ```sh
 PYTHON=python3.13 scripts/setup
 scripts/build
-open .build/Lantern.app
 ```
+
+You can run the [automated checks](#verification) without opening the app. Before launching with `open .build/Lantern.app`, back up any old transcripts you want to keep. The development build uses the same legacy Sessions folder as the installed app and removes verified legacy files on launch.
 
 The build fetches a checksum-pinned dictionary once and caches it under `.build`. The first command downloads Python dependencies and checks the language model files against committed SHA-256 digests. The build creates an ad hoc signed app for local use. You can copy it to your Applications folder. Keep the Python installation used at build time. The app bundles the libraries and models, and launches that external Python interpreter in isolated mode. If you replace Python or move to another Mac, rebuild locally. A new build may need recording permission again.
 
@@ -140,18 +143,18 @@ For Mandarin speech, Lantern normally uses the local X-ASR recogniser, including
 
 For English speech, Lantern checks up to three possible readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
-The previous clear English line is held briefly in the worker for this check. A language switch, a pause of two seconds or more, skipped speech or a new listening session clears that context. A corrected line does not guide the next correction.
+The worker can reuse the last clear English line when the next phrase arrives. It skips that context after a language switch, a gap of at least two seconds, dropped speech or a new listening session. A corrected line does not guide the next correction.
 
 If the Mac falls behind, Lantern can process two adjacent phrases together and show them in one caption. To catch up it can also reuse the multilingual speech model for English. This saves a second pass over the audio and can reduce accuracy. After Stop, the worker finishes remaining English lines with its usual English model. This is automatic and requires no new permissions.
 
 Lantern recognises some idioms, slang and short replies. “It's a piece of cake” can become **这太简单了！** when something is easy, or **这是一块蛋糕。** in a conversation about dessert. A setback such as missing the last train can make “Oh, great” come out as **这下可好了！** Lantern uses the words and recent context for these cues. It cannot reliably recognise sarcasm from a voice alone.
 
-Fast dialogue, accents, overlapping voices and background music can cause omissions or incorrect words. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the translated Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
+Fast dialogue, accents, overlapping voices and background music can cause omissions or incorrect words. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the displayed Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
 
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [worker.py](engine/worker.py) uses Silero to find speech. Multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. English and Korean share the Argos English-to-Chinese model. Mandarin uses [X-ASR](https://huggingface.co/GilgameshWind/X-ASR-zh-en) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), OpenCC for Simplified Chinese and Argos Chinese-to-English. All three paths use pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
+2. [audio_frames.py](engine/audio_frames.py) uses Silero to find speech. In [worker.py](engine/worker.py), multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. English and Korean share the Argos English-to-Chinese model. Mandarin uses [X-ASR](https://huggingface.co/GilgameshWind/X-ASR-zh-en) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), OpenCC for Simplified Chinese and Argos Chinese-to-English. For all three paths, [rendering.py](engine/rendering.py) uses pypinyin to generate tone-marked syllables. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and temporary captions. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CurrentCaption.swift](Sources/CurrentCaption.swift) shows the current sentence and its timestamp.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
@@ -159,14 +162,12 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 
 ## Verification
 
-Run these checks after setup and build. The playback test streams synthetic English through the Swift pipes and packaged models. The three-language test uses the local Samantha, Yuna and Tingting voices to check all six switch directions, Mandarin source text, English meaning and tone-marked pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
+Run these checks after setup and build. Rebuild after engine changes so the packaged tests exercise the latest code. `scripts/test-history` includes synthetic audio conversion, session, mode, migration and export checks. The playback test streams synthetic English through the Swift pipes and packaged models. The three-language test uses the local Samantha, Yuna and Tingting voices to check all six switch directions, Mandarin source text, English meaning and tone-marked pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
 
 ```sh
 .venv/bin/python -m unittest discover -s engine/tests -v
 .venv/bin/python -m unittest Tests.test_dictionary -v
 scripts/test-dictionary .build/Lantern.app/Contents/Resources/Dictionary.sqlite3
-scripts/swiftc -warnings-as-errors Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/audio-tests
-.build/audio-tests
 scripts/test-history
 codesign --verify --strict .build/Lantern.app
 scripts/test-playback
@@ -182,8 +183,6 @@ To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use 
 ```sh
 ditto -x -k .build/Lantern-1.11-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
-LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
-.build/intel-audio
 LANTERN_ARCH=x86_64 scripts/test-history
 LANTERN_ARCH=x86_64 scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
 LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"

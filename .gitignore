@@ -11,3 +11,6 @@ models/
 *.wav
 *.pcm
 *.log
+
+# Local dialogue exported for review
+Lantern-review-*.json

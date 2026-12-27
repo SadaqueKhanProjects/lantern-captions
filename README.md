@@ -6,11 +6,11 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 ## Download for Intel Macs
 
-[Download Lantern 1.0 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.0.0/Lantern-1.0-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.0.0)
+[Download Lantern 1.1 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.1.0/Lantern-1.1-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.1.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Unzip the download and move **Lantern.app** to **Applications**.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. History begins with sessions run on version 1.1.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -27,10 +27,22 @@ The Intel app launched and processed synthetic speech under Rosetta on Apple sil
 | --- | --- |
 | Pin | Keep the window above the player. Enabled by default. |
 | Sliders | Adjust text size and background opacity. Hide English to test your recall, or hide characters to focus on pronunciation. |
-| Clock | Review this session’s captions. Listening continues while you read. After stopping, use **Show in Finder** to find the saved transcript. |
-| Copy | Copy the current pinyin, Chinese and English together to the system clipboard. |
+| Current | Read the newest caption while the video plays. |
+| History | Scroll through this session or open an earlier one. Listening continues while you read. |
+| Overlapping windows | Pop out History and return the main panel to Current. Closing the second window leaves listening running. |
+| Copy | Copy a caption’s pinyin, Chinese and English together to the system clipboard. |
 
 The panel resizes from its edges. Long phrases shrink to fit, then scroll if necessary. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
+
+## Review and delete sessions
+
+<img src="docs/history.png" width="360" alt="Detached History window with four timestamped phrases in pinyin, Chinese and English"> <img src="docs/sessions.png" width="360" alt="List of dated sessions with individual file sizes, total storage, Finder and trash controls">
+
+- Choose **History** during playback to scroll back. Incoming captions leave your reading position alone. Choose **Latest** to jump to the newest phrase.
+- Click the magnifying glass to search the open transcript in English, Chinese or pinyin. Searching for `wo men` also finds `wǒ men`.
+- Click **Sessions** to see saved files, newest first. Click a date to read the transcript, or the folder to reveal the .txt file in Finder. The session list shows the size of each file and the total.
+- Click the trash icon beside a session and confirm **Delete** to permanently remove its text file. Lantern keeps saved sessions until you delete them. Copies you make elsewhere remain separate.
+- Turn off **Save sessions on this Mac** in the slider menu for private listening. With saving off, captions are cleared on the next Start or when you quit. If saving fails, you can retry or explicitly discard the unsaved text.
 
 ## Build the Intel ZIP from source
 
@@ -69,7 +81,7 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
 2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper tiny.en, CTranslate2 with Argos English to Chinese, and pypinyin. The model receives individual sentences and a small set of isolated greetings has fixed translations.
-3. [Session.swift](Sources/Session.swift) handles start, stop, errors and history. [CaptionView.swift](Sources/CaptionView.swift) draws the reading panel.
+3. [Session.swift](Sources/Session.swift) handles start, stop, errors and history. [TranscriptStore.swift](Sources/TranscriptStore.swift) writes text files. [CaptionView.swift](Sources/CaptionView.swift) and [HistoryView.swift](Sources/HistoryView.swift) share the caption layout.
 
 [Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-tiny.en/tree/0d3d19a32d3338f10357c0889762bd8d64bbdeba) and Argos English to Chinese 1.9. The translation package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
 
@@ -86,15 +98,16 @@ codesign --verify --strict .build/Lantern.app
 scripts/test-playback
 ```
 
-On the development Mac, the 11 Python tests and native audio conversion checks passed. A 53.7-second test repeated the five-sentence sample seven times with half-second gaps through the installed worker. All 28 expected caption groups arrived. Median time from the estimated end of speech to the result was 1.36 seconds, with a 4.58-second maximum. These measurements exclude startup, system capture and window drawing. They do not establish accuracy on unfamiliar dialogue or performance in a particular player.
+On the development Mac, the 12 Python tests and native audio conversion checks passed. A 53.7-second test repeated the five-sentence sample seven times with half-second gaps through the installed worker. All 28 expected caption groups arrived. Median time from the estimated end of speech to the result was 1.36 seconds, with a 4.58-second maximum. These measurements exclude startup, system capture and window drawing. They do not establish accuracy on unfamiliar dialogue or performance in a particular player.
 
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.0-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.1-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio
+LANTERN_ARCH=x86_64 scripts/test-history
 LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
 ```
 

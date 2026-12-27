@@ -17,6 +17,12 @@ protocol SpeechEngine: AnyObject {
 extension CaptionWorker: SpeechEngine {}
 extension SystemAudio: PlaybackSource {}
 
+struct RecentSession: Identifiable {
+    let id: UUID
+    let started: Date
+    var lines: [HistoryLine]
+}
+
 @MainActor
 final class Session: ObservableObject {
     enum Phase: String {
@@ -29,23 +35,17 @@ final class Session: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
-    @Published private(set) var lines: [HistoryLine] = []
-    @Published private(set) var saved: [SavedSession] = []
-    @Published private(set) var lastSaved: SavedSession?
-    @Published private(set) var saveFailed = false
-    @Published private(set) var listFailed = false
+    @Published private var liveLines: [HistoryLine] = []
+    @Published private(set) var recent: [RecentSession] = []
     @Published private(set) var issue: String?
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
     @Published private(set) var hasSound = false
     @Published private(set) var checkIn: ListeningLimit.Window?
     @Published private(set) var stoppedForInactivity = false
-    @Published var autosave: Bool {
-        didSet { defaults.set(autosave, forKey: "saveSessions") }
-    }
-
-    private let defaults: UserDefaults
-    private let store: TranscriptStore
+    let migrationFailed: Bool
+    private let lifetime: Duration
+    private var expiryTask: Task<Void, Never>?
     private let makeEngine: (@escaping (WorkerEvent) -> Void) -> SpeechEngine
     private let makeSource: () -> PlaybackSource
     private var started = Date()
@@ -62,60 +62,77 @@ final class Session: ObservableObject {
     private var checkInTask: Task<Void, Never>?
 
     var active: Bool { worker != nil }
+    var latestID: UUID? { !active && sessionID == recent.first?.id ? sessionID : nil }
+    var lines: [HistoryLine] { latestID == nil ? liveLines : recent.first?.lines ?? [] }
     var current: Caption? { lines.last?.caption }
 
-    init(store: TranscriptStore = TranscriptStore(), defaults: UserDefaults = .standard,
+    init(store: TranscriptStore = TranscriptStore(), lifetime: TimeInterval = 24 * 60 * 60,
          timing: ListeningLimit.Timing = .init(),
          makeEngine: @escaping (@escaping (WorkerEvent) -> Void) -> SpeechEngine = CaptionWorker.init,
          makeSource: @escaping () -> PlaybackSource = { SystemAudio() }) {
-        self.store = store
         self.timing = timing
-        self.defaults = defaults
-        self.autosave = defaults.object(forKey: "saveSessions") as? Bool ?? true
+        self.lifetime = .seconds(lifetime)
         self.makeEngine = makeEngine
         self.makeSource = makeSource
-        refresh()
+        // Older versions wrote files. Import only unexpired lines and preserve
+        // their age when switching from a file timestamp to the session clock.
+        let now = Date()
+        let instant = ContinuousClock.now
+        let migrated = store.migrateLegacy(now: now, lifetime: lifetime)
+        migrationFailed = migrated.failed
+        recent = migrated.sessions.map { item in
+            let lines = item.lines.map { line in
+                let age = max(0, now.timeIntervalSince(item.started) - Double(line.offset))
+                return HistoryLine(offset: line.offset, caption: line.caption, recorded: instant - .seconds(age))
+            }
+            return RecentSession(id: item.id, started: item.started, lines: lines)
+        }
+        expireHistory()
     }
 
-    func refresh() {
-        do {
-            saved = try store.list()
-            listFailed = false
-        } catch {
-            saved = []
-            listFailed = true
+    deinit { expiryTask?.cancel() }
+
+    func delete(_ id: UUID) {
+        recent.removeAll { $0.id == id }
+        scheduleExpiry()
+    }
+
+    func clearHistory() {
+        expiryTask?.cancel()
+        expiryTask = nil
+        liveLines.removeAll()
+        recent.removeAll()
+    }
+
+    // One wake-up for the earliest caption, even with History closed or
+    // playback paused. A check-in never extends the life of earlier text.
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        var oldest = liveLines.first?.recorded
+        for item in recent {
+            guard let first = item.lines.first else { continue }
+            oldest = min(oldest ?? first.recorded, first.recorded)
+        }
+        guard let oldest else { expiryTask = nil; return }
+        let due = oldest + lifetime
+        expiryTask = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: due)
+            if !Task.isCancelled { self?.expireHistory() }
         }
     }
 
-    func read(_ item: SavedSession) throws -> [HistoryLine] { try store.read(item) }
-
-    func delete(_ item: SavedSession) throws {
-        try store.delete(item)
-        saved.removeAll { $0.id == item.id }
-        if item.id == lastSaved?.id { clear() }
-    }
-
-    func clear() {
-        guard !active else { return }
-        lastSaved = nil
-        lines.removeAll()
-        saveFailed = false
-    }
-
-    func retrySave() {
-        guard saveFailed && !active else { return }
-        save()
-    }
-
-    private func save() {
-        guard !lines.isEmpty, lastSaved == nil else { return }
-        do {
-            lastSaved = try store.save(id: sessionID, started: started, lines: lines)
-            saveFailed = false
-            refresh()
-        } catch {
-            saveFailed = true
+    func expireHistory() {
+        let cutoff = ContinuousClock.now - lifetime
+        if let first = liveLines.first, first.recorded <= cutoff {
+            liveLines.removeAll { $0.recorded <= cutoff }
         }
+        for index in recent.indices.reversed() {
+            if let first = recent[index].lines.first, first.recorded <= cutoff {
+                recent[index].lines.removeAll { $0.recorded <= cutoff }
+            }
+            if recent[index].lines.isEmpty { recent.remove(at: index) }
+        }
+        scheduleExpiry()
     }
 
     func toggle() {
@@ -123,8 +140,7 @@ final class Session: ObservableObject {
     }
 
     private func start() {
-        guard !saveFailed, let resources = Bundle.main.resourceURL else { return }
-        clear()
+        guard let resources = Bundle.main.resourceURL else { return }
         stoppedForInactivity = false
         issue = nil
         needsAccess = false
@@ -163,8 +179,9 @@ final class Session: ObservableObject {
             Task { await listen(to: source, worker: worker, id: id) }
         case .caption(let line):
             let elapsed = ProcessInfo.processInfo.systemUptime - startUptime - Double(line.lagMs) / 1000
-            let offset = max(lines.last?.offset ?? 0, Int(elapsed))
-            lines.append(HistoryLine(offset: offset, caption: line))
+            let offset = max(liveLines.last?.offset ?? 0, Int(elapsed))
+            liveLines.append(HistoryLine(offset: offset, caption: line))
+            if liveLines.count == 1 { scheduleExpiry() }
         case .finished:
             complete()
         case .error(let message):
@@ -317,9 +334,12 @@ final class Session: ObservableObject {
         if let source = capture { Task { await source.stop() } }
         capture = nil
         worker?.stop()
+        if !liveLines.isEmpty {
+            recent.insert(RecentSession(id: sessionID, started: started, lines: liveLines), at: 0)
+            liveLines = []
+        }
         worker = nil
         phase = .paused
-        if autosave { save() }
         let completion = onStopped
         onStopped = nil
         completion?()

@@ -3,7 +3,7 @@ import SwiftUI
 enum HistoryPage: Equatable {
     case sessions
     case current
-    case saved(SavedSession)
+    case recent(UUID)
 }
 
 @MainActor
@@ -14,9 +14,7 @@ struct HistoryView: View {
     @Binding var dictionary: Bool
     let highlight: CaptionWord?
     @State private var page: HistoryPage
-    @State private var loaded: [HistoryLine] = []
-    @State private var removal: SavedSession?
-    @State private var error: String?
+    @State private var removal: UUID?
     @State private var searching = false
     @State private var query = ""
     @FocusState private var focused: Bool
@@ -35,13 +33,20 @@ struct HistoryView: View {
         _page = State(initialValue: initial ?? (hasSession ? .current : .sessions))
     }
 
-    private var file: SavedSession? {
-        if case let .saved(item) = page { return item }
-        return page == .current ? session.lastSaved : nil
+    // Only hold a session ID. Both windows read the same live collection, so a
+    // deleted or expired transcript immediately disappears in the other window.
+    private var recentID: UUID? {
+        if case let .recent(id) = page { return id }
+        return page == .current ? session.latestID : nil
     }
 
     private var lines: [HistoryLine] {
-        let source = page == .current ? session.lines : loaded
+        let source: [HistoryLine]
+        switch page {
+        case .sessions: return []
+        case .current: source = session.lines
+        case let .recent(id): source = session.recent.first { $0.id == id }?.lines ?? []
+        }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return source }
         return source.filter { line in
@@ -59,76 +64,66 @@ struct HistoryView: View {
             if page == .sessions { library } else { transcript }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            session.refresh()
-            if case let .saved(item) = page { show(item) }
-        }
         .onChange(of: mode) { _, _ in
             revealed = nil
             if mode == .immersion { query = "" }
         }
         .onChange(of: page) { _, _ in revealed = nil }
-        .onChange(of: session.saved) { _, files in
-            if case let .saved(item) = page, !files.contains(item) { showLibrary() }
+        .onChange(of: session.recent.map(\.id), initial: true) { _, ids in
+            if let removal, !ids.contains(removal) { self.removal = nil }
+            if case let .recent(id) = page, !ids.contains(id) { showLibrary() }
         }
-        .onChange(of: session.lastSaved, initial: true) { _, saved in
-            // Keep reviewing this transcript if another session starts in the main panel.
-            if page == .current, let saved {
-                loaded = session.lines
-                page = .saved(saved)
-            }
+        .onChange(of: session.latestID, initial: true) { _, id in
+            // Keep the stopped transcript open when the main panel starts listening again.
+            if page == .current, let id { page = .recent(id) }
         }
-        .onChange(of: !session.active && session.lines.isEmpty) { _, endedEmpty in
+        .onChange(of: !session.active && session.lines.isEmpty, initial: true) { _, endedEmpty in
             if endedEmpty && page == .current { showLibrary() }
         }
-        .alert("Delete this session?", isPresented: presented($removal), presenting: removal) { item in
+        .alert("Delete this session?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { id in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                do {
-                    try session.delete(item)
-                    showLibrary()
-                } catch {
-                    self.error = "The file may have changed or moved. Check it in Finder and try again."
-                    session.refresh()
-                }
+                session.delete(id)
+                showLibrary()
             }
-        } message: { item in
-            Text("The text file from \(date(item)) will be permanently deleted. This can’t be undone.")
+        } message: { id in
+            if let item = session.recent.first(where: { $0.id == id }) {
+                Text("This removes all captions from \(date(item.started)). This can’t be undone.")
+            }
         }
-        .alert("History unavailable", isPresented: presented($error), presenting: error) { _ in
-            Button("OK") {}
-        } message: { message in Text(message) }
-    }
-
-    private func presented<T>(_ value: Binding<T?>) -> Binding<Bool> {
-        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
     }
 
     private func showLibrary() {
         reviewed = nil
+        revealed = nil
         page = .sessions
         query = ""
         searching = false
-        loaded = []
-        session.refresh()
     }
 
-    private func show(_ item: SavedSession) {
-        do {
-            loaded = try session.read(item)
-            page = .saved(item)
-        } catch {
-            showLibrary()
-            self.error = "Couldn’t read this transcript. Use Show in Finder to check the text file."
+    private func date(_ started: Date) -> String {
+        started.formatted(date: .abbreviated, time: .standard)
+    }
+
+    private func captionCount(_ count: Int) -> String {
+        count == 1 ? "1 caption" : "\(count) captions"
+    }
+
+    private var retention: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Clears on quit or after 24 hours, whichever comes first.")
+                .foregroundStyle(muted)
+            if session.migrationFailed {
+                Label("Some older files couldn’t be cleared.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(amber)
+            }
         }
-    }
-
-    private func date(_ item: SavedSession) -> String {
-        item.started.formatted(date: .abbreviated, time: .standard)
-    }
-
-    private func storage(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder private var popOutButton: some View {
@@ -137,13 +132,8 @@ struct HistoryView: View {
         }
     }
 
-    private func fileActions(_ item: SavedSession) -> some View {
-        HStack(spacing: 4) {
-            tool("folder", "Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([item.url])
-            }
-            tool("trash", "Delete session") { removal = item }
-        }
+    private func deleteButton(_ id: UUID) -> some View {
+        tool("trash", "Delete session") { removal = id }
     }
 
     private var library: some View {
@@ -151,56 +141,48 @@ struct HistoryView: View {
             HStack {
                 Text("Sessions").font(.headline)
                 Spacer()
-                if !session.saved.isEmpty {
-                    Text(storage(session.saved.reduce(0) { $0 + $1.bytes }) + " total")
-                        .font(.callout).foregroundStyle(muted)
-                }
                 popOutButton
             }
             .frame(height: 36)
+            retention
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if session.active || (!session.lines.isEmpty && session.lastSaved == nil) {
+                    if session.active {
                         Button { page = .current } label: {
                             HStack {
-                                Label(session.active ? "This session" : "Unsaved session", systemImage: "waveform")
-                                    .foregroundStyle(mint)
+                                Label("This session", systemImage: "waveform").foregroundStyle(mint)
                                 Spacer()
-                                Text("\(session.lines.count) captions").foregroundStyle(muted)
+                                Text(captionCount(session.lines.count)).foregroundStyle(muted)
                                 Image(systemName: "chevron.right")
                             }
                             .frame(height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         Divider()
-                    }
-                    if session.listFailed {
-                        Text("Couldn’t load saved sessions.").padding(.top, 12)
-                        Button("Try again") { session.refresh() }.padding(.top, 6)
-                    } else if session.saved.isEmpty {
-                        Text("No saved sessions yet").font(.headline).padding(.top, 20)
-                        Text(session.autosave ? "Stop listening to save the captions here." :
-                            "Turn on saving in Reading settings to keep future sessions.")
+                    } else if session.recent.isEmpty {
+                        Text("No recent sessions").font(.headline).padding(.top, 20)
+                        Text("Start listening to see captions here.")
                             .foregroundStyle(muted).multilineTextAlignment(.center).padding(.vertical, 6)
                     }
-                    ForEach(session.saved) { item in
+                    ForEach(session.recent, id: \.id) { item in
+                        let id = item.id
                         HStack {
-                            Button { show(item) } label: {
+                            Button { page = .recent(id) } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: "doc.text").font(.title2).foregroundStyle(amber)
+                                    Image(systemName: "clock").font(.title2).foregroundStyle(amber)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(date(item)).font(.system(size: 13, weight: .medium))
-                                        Text("Text file · \(storage(item.bytes))").font(.callout).foregroundStyle(muted)
+                                        Text(date(item.started)).font(.system(size: 13, weight: .medium))
+                                        Text(captionCount(item.lines.count)).font(.callout).foregroundStyle(muted)
                                     }
                                     Spacer()
                                 }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).help("Read transcript")
-                            fileActions(item)
+                            deleteButton(id)
                         }
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 10)
                         Divider()
                     }
                 }
@@ -228,10 +210,11 @@ struct HistoryView: View {
                         searching.toggle()
                         if searching { focused = true } else { query = "" }
                     }
-                    if let file { fileActions(file) }
+                    if let recentID { deleteButton(recentID) }
                     popOutButton
                 }
                 .lineLimit(1).frame(height: 36).padding(.horizontal, 17)
+                retention.padding(.horizontal, 19)
                 if searching {
                     HStack {
                         TextField(mode == .immersion ? "Chinese or pinyin" : "English, Chinese or pinyin", text: $query)
@@ -285,8 +268,9 @@ struct HistoryView: View {
                     }
                 }
             }
-            .onChange(of: results.last?.id, initial: true) { _, _ in
-                // Retain the phrase being studied while incoming speech extends the transcript.
+            .onChange(of: [results.first?.id, results.last?.id], initial: true) { _, _ in
+                // Expiry removes captions from the front while live speech appends at the end.
+                if let revealed, !results.contains(where: { $0.id == revealed }) { self.revealed = nil }
                 if reviewed == nil || !results.contains(where: { $0.id == reviewed?.id }) {
                     reviewed = (page == .current && query.isEmpty ? results.last : results.first)?.caption
                 }

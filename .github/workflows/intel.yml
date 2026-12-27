@@ -33,6 +33,10 @@ jobs:
           ditto -x -k .build/Lantern-*-Intel.zip ".build/Intel Download"
           codesign --verify --strict --deep ".build/Intel Download/Lantern.app"
           python3 scripts/check-intel ".build/Intel Download/Lantern.app"
+      - name: Check speech context and streaming safeguards
+        run: |
+          resources=".build/Intel Download/Lantern.app/Contents/Resources"
+          PYTHONPATH="$resources/packages" "$resources/runtime/bin/python3.11" -B -S -m unittest discover -s engine/tests -v
       - name: Check Mandarin lookups and caption history
         run: |
           python3 -m unittest Tests.test_dictionary -v

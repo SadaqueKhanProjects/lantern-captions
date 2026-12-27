@@ -6,15 +6,15 @@ Watch an English video with **tone-marked pinyin**, Simplified Chinese and the o
 
 ## Download for Intel Macs
 
-[Download Lantern 1.2 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.2.0/Lantern-1.2-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.2.0)
+[Download Lantern 1.3 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.3.0/Lantern-1.3-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.3.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. Saved sessions from version 1.1 work with the new dictionary.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. Saved sessions from versions 1.1 and 1.2 still work.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
-The Intel app launched and processed synthetic speech under Rosetta on Apple silicon. Physical Intel playback speeds and individual streaming services remain unverified.
+The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download and tests synthetic playback. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
 
 ## Watch a video
 
@@ -94,16 +94,20 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 3.6 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
 
-Fast dialogue, accents, overlapping voices and background music can cause omissions. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the translated Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
+Version 1.3 checks up to three possible English readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
+
+The previous line is held in memory for this check. A pause of two seconds or more, skipped speech or a new listening session breaks the connection. A corrected line does not guide the next correction. When the Mac falls behind, Lantern skips extra checks and can process two adjacent short phrases together if both are already waiting. They then appear in one caption. This is automatic and requires no new permissions.
+
+Fast dialogue, accents, overlapping voices and background music can cause omissions or incorrect words. Translation can add words or miss context, particularly at a cut. Pinyin is generated from the translated Chinese with dictionary tones and syllable spacing. Characters with several readings and changes in spoken tone can differ from the display.
 
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper tiny.en, CTranslate2 with Argos English to Chinese, and pypinyin. The model receives individual sentences and a small set of isolated greetings has fixed translations.
+2. [worker.py](engine/worker.py) uses Silero speech detection, faster-whisper base.en, CTranslate2 with Argos English to Chinese, and pypinyin. The model receives individual sentences and a small set of isolated greetings has fixed translations.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and history. [TranscriptStore.swift](Sources/TranscriptStore.swift) writes text files. [CaptionView.swift](Sources/CaptionView.swift) and [HistoryView.swift](Sources/HistoryView.swift) share the caption layout.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
-[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-tiny.en/tree/0d3d19a32d3338f10357c0889762bd8d64bbdeba) and Argos English to Chinese 1.9. The translation package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
+[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c) and Argos English to Chinese 1.9. The translation package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
 
 ## Verification
 
@@ -120,12 +124,14 @@ codesign --verify --strict .build/Lantern.app
 scripts/test-playback
 ```
 
-On the development Mac, the 12 Python tests and native audio conversion checks passed. A 53.7-second test repeated the five-sentence sample seven times with half-second gaps through the installed worker. All 28 expected caption groups arrived. Median time from the estimated end of speech to the result was 1.36 seconds, with a 4.58-second maximum. These measurements exclude startup, system capture and window drawing. They do not establish accuracy on unfamiliar dialogue or performance in a particular player.
+For a separate English accuracy check, run `.venv/bin/python -m Tests.evaluate_speech`. This generates 40 original lines in pairs at 165–240 words per minute using local macOS voices. It needs Samantha, Daniel, Karen, Moira, Rishi and Tessa. It uses Kate (Enhanced) if installed. Twelve lines include deterministic background noise. The script counts insertions, deletions and substitutions across 375 reference words, ignoring capitalisation and most punctuation. It counts differences such as “seven” and “7”. Voice versions and model runtimes can change results.
+
+This check runs the full recognition path without a playback deadline. It measures English transcription on synthetic speech. It does not measure translation quality or predict accuracy on a particular show.
 
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.2-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.3-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

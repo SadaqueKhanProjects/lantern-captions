@@ -33,6 +33,9 @@ from pypinyin import Style, lazy_pinyin
 RATE = 16000
 FRAME = 512  # Silero evaluates 32 ms per frame
 BATCH = 4 * FRAME
+REFINE_LAG = 1.4
+MAX_LAG = 2.5
+CONTEXT_GAP = 2.0
 
 
 def emit(event, **fields):
@@ -71,6 +74,7 @@ def join_tokens(tokens):
 @dataclass
 class Phrase:
     samples: np.ndarray
+    started: float
     ended: float
 
 
@@ -108,7 +112,7 @@ class Segmenter:
         voiced = [t for _, speech, t in block if speech]
         if len(voiced) < 5:
             return None
-        return Phrase(np.concatenate([x for x, _, _ in block]), voiced[-1])
+        return Phrase(np.concatenate([x for x, _, _ in block]), voiced[0] - FRAME / RATE, voiced[-1])
 
     def finish(self):
         return self.cut(len(self.frames))
@@ -164,7 +168,7 @@ def phrases(blocks, vad):
 def translate(english, tokenizer, translator):
     # The model expects one sentence per input and can omit a following
     # sentence in the same phrase. Keep titles like "Mr. Li" together.
-    sentences = re.split(r"(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=[A-Z])", english)
+    sentences = re.split(r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])""", english)
     tokens = [tokenizer.encode(sentence, out_type=str) for sentence in sentences]
     results = translator.translate_batch(tokens, beam_size=2, max_decoding_length=96, no_repeat_ngram_size=5)
     # Short, isolated greetings often trigger invented follow-up questions.
@@ -178,6 +182,111 @@ def translate(english, tokenizer, translator):
             text += "！" if sentence.endswith("!") else "。"
         parts.append(text)
     return "".join(parts)
+
+
+@dataclass(frozen=True)
+class Reading:
+    text: str
+    score: float
+    clear_speech: bool = True
+
+    def words(self):
+        return re.findall(r"\d+(?:[.,:]\d+)*|\w+(?:'\w+)*|[£$€%+-]", self.text.replace("’", "'"))
+
+
+PROTECTED = set("""
+    yes no not never none neither nor nobody nothing nowhere cannot without hardly
+    zero one two three four five six seven eight nine ten eleven twelve thirteen
+    fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty
+    fifty sixty seventy eighty ninety hundred thousand million billion
+    first second third fourth fifth sixth seventh eighth ninth tenth
+""".split())
+
+
+def close_alternatives(readings, previous):
+    """Allow only a small word substitution among near-ties from the same audio."""
+    best = readings[0]
+    original = best.words()
+    if len(original) < 3 or best.score < -0.65 or not best.clear_speech:
+        return
+    prompt = " " + " ".join(previous.words()).casefold() + " "
+    for other in readings[1:]:
+        if other.score < best.score - 0.12 or other.score < -0.65:
+            continue
+        words = other.words()
+        if len(words) != len(original) or " " + " ".join(words).casefold() + " " in prompt:
+            continue
+        if words[0].casefold() != original[0].casefold():
+            continue
+        edits = [(a, b) for a, b in zip(original, words) if a.lower() != b.lower()]
+        if len(edits) != 1:
+            continue
+        a, b = edits[0]
+        # Protect quantities, negation and apparent proper names.
+        if any(not w.isalpha() or not w.islower() or w in PROTECTED for w in (a, b)):
+            continue
+        yield other
+
+
+class SpeechDecoder:
+    """Decode one short English window. Encode once, even for a context check."""
+
+    def __init__(self, whisper):
+        from faster_whisper.tokenizer import Tokenizer
+        from faster_whisper.transcribe import get_suppressed_tokens
+
+        self.whisper = whisper
+        self.tokens = Tokenizer(whisper.hf_tokenizer, multilingual=False)
+        self.suppressed = get_suppressed_tokens(self.tokens, [-1])
+        self.previous = None
+
+    def decode(self, encoded, width, previous=None):
+        context = self.tokens.encode(" " + previous.text)[-32:] if previous else []
+        prompt = self.whisper.get_prompt(self.tokens, context, without_timestamps=True)
+        result = self.whisper.model.generate(
+            encoded, [prompt], beam_size=width, num_hypotheses=width,
+            max_length=len(prompt) + 48, no_repeat_ngram_size=4,
+            suppress_tokens=self.suppressed, return_scores=True, return_no_speech_prob=True,
+        )[0]
+        readings = []
+        for ids, score in zip(result.sequences_ids, result.scores):
+            # Same length normalization and silence gates as faster-whisper.
+            average = score * len(ids) / (len(ids) + 1)
+            if average <= -1.2 or result.no_speech_prob >= 0.75:
+                continue
+            if average <= -1.0 and result.no_speech_prob > 0.6:
+                continue
+            text = self.tokens.decode(ids).strip()
+            if any(c.isalnum() for c in text):
+                readings.append(Reading(text, average, result.no_speech_prob < 0.5))
+        return readings
+
+    def recognize(self, audio, continuous, can_refine):
+        from faster_whisper.audio import pad_or_trim
+
+        previous = self.previous if continuous else None
+        self.previous = None
+        encoded = self.whisper.encode(pad_or_trim(self.whisper.feature_extractor(audio)))
+        # Beam search improves the first reading even when a session has just begun.
+        readings = self.decode(encoded, 3 if can_refine() else 1)
+        if not readings:
+            return None
+        best = readings[0]
+        if previous and len(audio) >= RATE * 0.6:
+            alternatives = list(close_alternatives(readings, previous))
+            if alternatives and can_refine():
+                # Prompted scores use a different prior. Check agreement only.
+                try:
+                    check = self.decode(encoded, 2, previous)
+                except (RuntimeError, ValueError):
+                    return best.text
+                if check and check[0].clear_speech and check[0].score >= -0.5:
+                    for other in alternatives:
+                        if other.text.casefold() == check[0].text.casefold():
+                            return other.text  # Don't propagate a correction into the next prompt.
+        if best.clear_speech and best.score >= -0.35 and len(best.words()) >= 3:
+            self.previous = best
+        return best.text
 
 
 class Models:
@@ -194,10 +303,10 @@ class Models:
         speech = root / "whisper"
         if not (speech / "tokenizer.json").is_file():
             raise FileNotFoundError("Missing local speech tokenizer")
-        self.whisper = WhisperModel(
+        self.speech = SpeechDecoder(WhisperModel(
             str(speech), device="cpu", compute_type="int8",
             cpu_threads=4, local_files_only=True,
-        )
+        ))
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
             str(translation / "model"), device="cpu", compute_type="int8", intra_threads=3,
@@ -206,21 +315,14 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
-    def caption(self, audio):
-        segments, _ = self.whisper.transcribe(
-            audio, language="en", beam_size=1, temperature=0,
-            condition_on_previous_text=False, without_timestamps=True,
-            max_new_tokens=48, no_repeat_ngram_size=4,
-        )
-        english = " ".join(
-            part.text.strip() for part in segments
-            if part.avg_logprob > -1.2 and part.no_speech_prob < 0.75
-        ).strip()
-        if not english or not any(c.isalnum() for c in english):
+    def caption(self, audio, *, continuous, can_refine):
+        english = self.speech.recognize(audio, continuous, can_refine)
+        if not english:
             return None
 
         chinese = translate(english, self.tokenizer, self.translator)
         if not chinese:
+            self.speech.previous = None
             return None
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese))
 
@@ -228,25 +330,55 @@ class Models:
 def feed(source, pending, eof):
     """Keep reading the pipe during inference. Drop stale work under overload."""
     try:
-        for phrase in source:
+        for index, phrase in enumerate(source):
+            item = (index, phrase)
             if eof.is_set():
                 # No more playback to keep up with. Wait for a free slot
                 # instead of evicting another buffered phrase at shutdown.
-                pending.put((phrase, False))
+                pending.put(item)
                 continue
             try:
-                pending.put_nowait((phrase, False))
+                pending.put_nowait(item)
             except queue.Full:
                 try:
                     pending.get_nowait()
-                    dropped = True
                 except queue.Empty:
-                    dropped = False  # consumer just made room
-                pending.put_nowait((phrase, dropped))
+                    pass  # consumer just made room
+                pending.put_nowait(item)
     except Exception as error:
         pending.put(error)
     finally:
         pending.put(None)
+
+
+def live_phrases(pending, eof):
+    """Combine adjacent queued speech under load without waiting for more audio."""
+    buffered = None
+    while True:
+        item = buffered if buffered is not None else pending.get()
+        buffered = None
+        if item is None:
+            return
+        if isinstance(item, Exception):
+            raise item
+        first, phrase = item
+        last = first
+        now = monotonic()
+        if not eof.is_set() and REFINE_LAG <= now - phrase.ended <= 4.5 and not pending.empty():
+            # This is the queue's only consumer. Never wait to fill a batch.
+            buffered = pending.get_nowait()
+            if buffered is None:
+                yield first, last, phrase, now
+                return
+            if not isinstance(buffered, Exception):
+                index, following = buffered
+                if (index == first + 1 and following.started - phrase.ended < 0.8
+                        and len(phrase.samples) + len(following.samples) <= RATE * 4.5):
+                    samples = np.concatenate((phrase.samples, following.samples))
+                    phrase = Phrase(samples, phrase.started, following.ended)
+                    last = index
+                    buffered = None
+        yield first, last, phrase, now
 
 
 def run(models, fd):
@@ -256,18 +388,27 @@ def run(models, fd):
     threading.Thread(target=feed, args=(source, pending, eof), daemon=True).start()
     emit("ready")
     last_warning = -float("inf")
-    while (item := pending.get()) is not None:
-        if isinstance(item, Exception):
-            raise item
-        phrase, dropped = item
-        now = monotonic()
-        stale = now - phrase.ended > 2.5 and not eof.is_set()
+    expected = 0
+    previous_end = None
+    for index, last, phrase, now in live_phrases(pending, eof):
+        dropped = index != expected
+        expected = last + 1
+        stale = now - phrase.ended > MAX_LAG and not eof.is_set()
         if (dropped or stale) and now - last_warning > 5:
             emit("warning", message="Skipped older audio to catch up with playback.")
             last_warning = now
         if stale:
+            previous_end = None
             continue
-        caption = models.caption(phrase.samples)
+
+        def can_refine():
+            # Reserve time for translation. Stop and backlog use the fastest path.
+            return (index == last and not eof.is_set() and pending.empty()
+                    and monotonic() - phrase.ended < REFINE_LAG)
+
+        continuous = not dropped and previous_end is not None and phrase.started - previous_end < CONTEXT_GAP
+        caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine)
+        previous_end = phrase.ended if caption else None
         if caption:
             emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000))
 

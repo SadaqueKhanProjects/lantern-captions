@@ -5,8 +5,8 @@ Their notices are in ../runtime/licenses. Individual Python package notices
 are retained under ../packages, including onnxruntime/ThirdPartyNotices.txt.
 See SOURCES.txt for additional licence sources and original file hashes.
 
-Lantern uses the English Whisper tiny model converted by SYSTRAN
-https://huggingface.co/Systran/faster-whisper-tiny.en
+Lantern uses the English Whisper base model converted by SYSTRAN
+https://huggingface.co/Systran/faster-whisper-base.en
 and Silero VAD distributed with faster-whisper 1.2.1. Their MIT licences
 are included here. The staged faster-whisper audio.py is adapted for
 PCM arrays. File decoding and PyAV are omitted.

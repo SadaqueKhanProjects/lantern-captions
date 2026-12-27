@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Stream synthetic English and Korean through one offline Lantern worker on macOS."""
+import argparse
+import json
+from pathlib import Path
+import re
+import select
+import subprocess
+import tempfile
+import time
+import wave
+
+# Check key concepts without requiring exact wording or punctuation.
+LINES = [
+    ("en", "Would you like a cup of coffee?", r"coffee", r"咖啡"),
+    ("ko", "오늘은 집에 가고 싶어요.", r"home|house", r"家"),
+    ("ko", "정말 감사합니다.", r"thank|appreciate|grateful", r"谢|感激"),
+    ("en", "I think we should take the train.", r"train|rail", r"火车|列车|铁路"),
+]
+BYTES_PER_SECOND = 16_000 * 2
+
+
+def dialogue():
+    with tempfile.TemporaryDirectory() as folder:
+        for index, (language, text, _, _) in enumerate(LINES):
+            voice = "Yuna" if language == "ko" else "Samantha"
+            aiff = Path(folder) / f"{index}.aiff"
+            wav = aiff.with_suffix(".wav")
+            subprocess.run(["say", "-v", voice, "-r", "164", "-o", aiff, text], check=True)
+            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav], check=True)
+            with wave.open(str(wav)) as audio:
+                pcm = audio.readframes(audio.getnframes())
+            if not any(pcm):
+                raise SystemExit(f"No audio from {voice}. Check macOS voice availability and permissions.")
+            yield pcm
+            yield bytes(BYTES_PER_SECOND)  # A brief pause without closing the stream.
+
+
+def event(worker, deadline):
+    if not select.select([worker.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+        raise SystemExit("Timed out waiting for the next live caption or worker startup.")
+    line = worker.stdout.readline()
+    if not line:
+        raise SystemExit("Worker exited before completing the dialogue.")
+    item = json.loads(line)
+    if item["type"] in ("warning", "error"):
+        raise SystemExit(item["message"])
+    return item
+
+
+def check_caption(item):
+    if item.get("sourceLanguage") not in ("en", "ko"):
+        raise SystemExit(f"Expected a detected source language in {item!r}.")
+    en, zh, py = item["english"], item["chinese"], item["pinyin"]
+    print(f'{item["sourceLanguage"]}  {item["lagMs"]:4} ms  {en}  {zh}  {py}', flush=True)
+    if not (re.search("[a-zA-Z]", en) and re.search("[一-鿿]", zh) and re.search("[a-zA-Z]", py)):
+        raise SystemExit("Expected English, Mandarin characters and pinyin.")
+    if re.search("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]", en + zh + py + (item.get("literal") or "")):
+        raise SystemExit("Korean script leaked into a study line.")
+
+
+def stream(resources, pcm):
+    # Match CaptionWorker's isolated interpreter and packaged models.
+    python = resources / "runtime/bin/python3.11"
+    if not python.exists():
+        python = Path((resources / "python-path").read_text().strip())
+    command = [python, "-I", "-B", "-S", "worker.py", "--models", "models"]
+    with subprocess.Popen(command, cwd=resources, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          bufsize=0) as worker:
+        try:
+            if event(worker, time.monotonic() + 150)["type"] != "ready":
+                raise SystemExit("Expected worker readiness.")
+            start = time.monotonic()
+            for offset in range(0, len(pcm), 320):
+                chunk = pcm[offset:offset + 320]
+                if not select.select([], [worker.stdin], [], 5)[1]:
+                    raise SystemExit("Worker stalled while receiving speech.")
+                worker.stdin.write(chunk)
+                due = start + (offset + len(chunk)) / BYTES_PER_SECOND
+                time.sleep(max(0, due - time.monotonic()))
+
+            # Require both switches during live capture. EOF must not trigger the last caption.
+            deadline = time.monotonic() + 10
+            for language, text, english, mandarin in LINES:
+                item = event(worker, deadline)
+                check_caption(item)
+                if item["sourceLanguage"] != language:
+                    raise SystemExit(f"Expected {language} for {text}")
+                if not re.search(english, item["english"], re.I) or not re.search(mandarin, item["chinese"]):
+                    raise SystemExit(f"Check the rendering of {text}")
+
+            extra, _ = worker.communicate(timeout=15)
+            if extra or worker.returncode:
+                raise SystemExit(f"Unexpected worker exit {worker.returncode} or extra output {extra!r}")
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("resources", nargs="?", type=Path,
+                        default=Path(__file__).resolve().parents[1] / ".build/Lantern.app/Contents/Resources")
+    stream(parser.parse_args().resources.resolve(strict=True), b"".join(dialogue()))
+    print("English → Korean → English streaming and Mandarin study captions passed")

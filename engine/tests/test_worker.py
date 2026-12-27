@@ -8,8 +8,8 @@ from unittest.mock import Mock, call, patch
 import numpy as np
 
 from engine.worker import (
-    BATCH, FRAME, RATE, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
-    feed, join_tokens, live_phrases, pcm_blocks, phrases, run, to_pinyin, translate,
+    BATCH, FRAME, RATE, Models, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
+    feed, join_tokens, live_phrases, model_input, pcm_blocks, phrases, run, to_pinyin, translate,
 )
 
 
@@ -26,29 +26,84 @@ class RenderingTests(unittest.TestCase):
 
     def test_contextual_pronunciation(self):
         self.assertEqual(to_pinyin("银行，音乐！"), "Yín háng， yīn yuè！")
-
+        self.assertEqual(to_pinyin("我得走了。"), "Wǒ děi zǒu le。")
+        self.assertEqual(to_pinyin("我得到了。"), "Wǒ dé dào le。")
+        self.assertEqual(to_pinyin("你做得太棒了！"), "Nǐ zuò de tài bàng le！")
 
     def test_erhua_does_not_change_daughter(self):
         self.assertEqual(to_pinyin("女儿去哪儿？"), "Nǚ ér qù nǎr？")
         self.assertEqual(to_pinyin("这儿那儿"), "Zhèr nàr")
         self.assertEqual(to_pinyin("一会儿"), "Yī huìr")
+        self.assertEqual(to_pinyin("没事儿，快点儿！"), "Méi shìr， kuài diǎnr！")
+
+    def test_natural_english_and_literal_meaning_stay_distinct(self):
+        model = Models.__new__(Models)
+        model.speech, model.tokenizer, model.translator = Mock(), Mock(), Mock()
+        model.speech.recognize.return_value = "I'm running late."
+        caption = model.caption(None, continuous=False, can_refine=lambda: True)
+        self.assertEqual(caption, {"english": "I'm running late.", "chinese": "我快迟到了。",
+                                   "pinyin": "Wǒ kuài chí dào le。", "literal": "I'm about to be late."})
+        model.translator.translate_batch.assert_not_called()
+
+    def test_combined_expressions_have_a_complete_literal_explanation(self):
+        chinese, literal = translate("I'm running late. It's up to you.", None, None)
+        self.assertEqual(chinese, "我快迟到了。你决定吧。")
+        self.assertEqual(literal, "I'm about to be late. You decide.")
+        chinese, _ = translate("I'm running late, can you give me a hand?", None, None)
+        self.assertEqual(chinese, "我快迟到了。你能帮我一下吗？")
+
+    def test_longer_idioms_keep_their_subject_and_details(self):
+        for english, meaning in [
+            ("She was over the moon when I got home.", "She was extremely happy when I got home."),
+            ("He spilled the beans about the plan.", "He revealed the secret about the plan."),
+            ("Don't spill the beans about dinner!", "Don't reveal the secret about dinner!"),
+            ("It costs an arm and a leg.", "It costs a fortune."),
+            ("Can you lend us a hand with this?", "Can you help us with this?"),
+            ("I should hit the sack.", "I should go to bed."),
+        ]:
+            self.assertEqual(model_input(english), meaning)
+        for literal in ["The ship flew over the moon when it turned.", "She spilled the beans on the floor.",
+                        "I hit the hay with my shovel.", "I hurt an arm and a leg."]:
+            self.assertEqual(model_input(literal), literal)
 
     def test_one_translation_input_per_sentence(self):
         tokenizer = Mock()
         tokenizer.encode.side_effect = lambda text, out_type: [text]
         translator = Mock()
         translator.translate_batch.return_value = [
-            SimpleNamespace(hypotheses=[["早安，你好吗？"]]),
-            SimpleNamespace(hypotheses=[["李先生到了。"]]),
+            SimpleNamespace(hypotheses=[["<unk>来了。"], ["李先生到了。"]], scores=[-0.3, -0.4]),
         ]
-        self.assertEqual(translate("Good morning! Mr. Li is here.", tokenizer, translator), "早上好！李先生到了。")
-        self.assertEqual(translator.translate_batch.call_args.args[0], [["Good morning!"], ["Mr. Li is here."]])
+        # No partial gloss when only the greeting has an explanation.
+        self.assertEqual(translate("Good morning! Mr. Li is here.", tokenizer, translator),
+                         ("早上好！李先生到了。", None))
+        self.assertEqual(translator.translate_batch.call_args.args[0], [["Mr. Li is here."]])
+
+    def test_model_prefers_close_conversational_wording(self):
+        t = Mock()
+        t.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[["请勿打开窗户"], ["别开窗"]], scores=[-0.5, -0.55])
+        ]
+        self.assertEqual(translate("Don't open the window!", Mock(), t, refine=False), ("别开窗！", None))
+        self.assertEqual(t.translate_batch.call_args.kwargs["beam_size"], 2)
+
+    @patch("engine.worker.interpret")
+    def test_translation_context_uses_only_the_previous_clear_phrase(self, interpret):
+        model = Models.__new__(Models)
+        model.speech, model.tokenizer, model.translator = Mock(), None, None
+        model.speech.previous = Reading("Look at the menu.", -0.1)
+        model.speech.recognize.return_value = "What's that? It's a piece of cake."
+        interpret.side_effect = [("那是什么？", "What is that?"), ("那是块蛋糕。", "It's a slice of cake.")] * 2
+        for continuous, expected in [(True, "Look at the menu."), (False, "")]:
+            interpret.reset_mock()
+            model.caption(None, continuous=continuous, can_refine=lambda: True)
+            self.assertEqual(interpret.call_args_list,
+                             [call("What's that?", expected), call("It's a piece of cake.", "What's that?")])
 
     def test_translation_keeps_numeric_and_quoted_replies(self):
         tokenizer = Mock()
         tokenizer.encode.side_effect = lambda text, out_type: [text]
         translator = Mock()
-        translator.translate_batch.return_value = []
+        translator.translate_batch.return_value = [SimpleNamespace(hypotheses=[["句子"]], scores=[-0.1])] * 3
         translate('How long? 5 minutes. "Wait here."', tokenizer, translator)
         self.assertEqual(translator.translate_batch.call_args.args[0],
                          [["How long?"], ["5 minutes."], ['"Wait here."']])

@@ -70,7 +70,8 @@ def compile_app(app):
         run(".build/icon", ".build/Lantern.iconset")
         run("iconutil", "-c", "icns", ".build/Lantern.iconset")
     shutil.copyfile(icon, resources / icon.name)
-    shutil.copyfile("engine/worker.py", resources / "worker.py")
+    for module in ("worker.py", "conversation.py"):
+        shutil.copyfile(Path("engine") / module, resources / module)
     shutil.copytree("Resources/Notices", resources / "Notices")
     run("scripts/stage-intel-python", resources)
     install_packages(resources)

@@ -77,7 +77,10 @@ _LINES = (
     ("i want to go home|i wanna go home", "我想回家。", "I want to go home."),
     ("i want to go home today|i wanna go home today", "我今天想回家。", "I want to go home today."),
     ("let's go home|let's head home", "我们回家吧。", "Let's go home."),
-    ("it's raining a lot outside|it's raining hard outside|there's a lot of rain out here|it's raining a lot out here", "外面雨下得很大。", "It's raining hard outside."),
+    ("it's raining a lot outside|it's raining hard outside|it's raining heavily outside|"
+     "there's a lot of rain out here|there's a lot of rain out there|there's a lot of rain outside|"
+     "it's raining a lot out here|it's raining a lot out there|it's raining hard out there",
+     "外面雨下得很大。", "It's raining hard outside."),
     ("i'll be right back|be right back", "我马上回来。", "I'll be back right away."),
     ("i've got to go|i gotta go|i've gotta go|i have to go|i'd better get going", "我得走了。", "I have to leave."),
     ("let's hit the road|let's get going|let's head out", "我们出发吧。", "Let's set off."),

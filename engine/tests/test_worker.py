@@ -60,6 +60,19 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(korean.translator.translate_batch.call_args.args[0],
                          [["▁정말", "▁감사합니다", ".", "</s>"]])
 
+    def test_korean_translation_variants_keep_the_same_mandarin_meaning(self):
+        model = fake_models()
+        model.korean.detect.return_value = ("ko", None)
+        for text in ("There's a lot of rain out here.", "There's a lot of rain out there.",
+                     "It's raining heavily outside."):
+            with self.subTest(text=text):
+                model.korean.to_english.return_value = text
+                caption = model.caption(None, continuous=True, can_refine=lambda: True)
+                self.assertEqual(caption["english"], text)
+                self.assertEqual(caption["chinese"], "外面雨下得很大。")
+                self.assertEqual(caption["literal"], "It's raining hard outside.")
+        model.translator.translate_batch.assert_not_called()
+
     def test_uncertain_korean_cannot_leak_into_english_or_next_prompt(self):
         korean = KoreanSpeech.__new__(KoreanSpeech)
         korean.decoder, korean.tokenizer, korean.translator = Mock(), Mock(), Mock()

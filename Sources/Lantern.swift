@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -7,6 +8,8 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = Session()
     private var panel: NSPanel!
     private var historyPanel: NSPanel?
+    private let checkInPanel = CheckInPanel()
+    private var checkInSubscription: AnyCancellable?
 
     static func main() {
         let app = NSApplication.shared
@@ -18,6 +21,18 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenu()
+        checkInSubscription = session.$checkIn.sink { [weak self] window in
+            guard let self else { return }
+            guard let window else {
+                self.checkInPanel.dismiss()
+                return
+            }
+            self.checkInPanel.show(deadline: window.deadline, onContinue: { [weak self] in
+                self?.session.respond(to: window, keepListening: true)
+            }, onStop: { [weak self] in
+                self?.session.respond(to: window, keepListening: false)
+            })
+        }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 700)
         let frame = NSRect(x: screen.maxX - 446, y: screen.midY - 188, width: 422, height: 376)
         let window = NSPanel(contentRect: frame,

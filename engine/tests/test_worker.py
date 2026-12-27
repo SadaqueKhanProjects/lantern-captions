@@ -7,7 +7,10 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-from engine.worker import BATCH, FRAME, Segmenter, feed, join_tokens, pcm_blocks, phrases, run, to_pinyin, translate
+from engine.worker import (
+    BATCH, FRAME, RATE, Phrase, Reading, Segmenter, SpeechDecoder, close_alternatives,
+    feed, join_tokens, pcm_blocks, phrases, run, to_pinyin, translate,
+)
 
 
 class RenderingTests(unittest.TestCase):
@@ -40,6 +43,84 @@ class RenderingTests(unittest.TestCase):
         ]
         self.assertEqual(translate("Good morning! Mr. Li is here.", tokenizer, translator), "早上好！李先生到了。")
         self.assertEqual(translator.translate_batch.call_args.args[0], [["Good morning!"], ["Mr. Li is here."]])
+
+    def test_translation_keeps_numeric_and_quoted_replies(self):
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = lambda text, out_type: [text]
+        translator = Mock()
+        translator.translate_batch.return_value = []
+        translate('How long? 5 minutes. "Wait here."', tokenizer, translator)
+        self.assertEqual(translator.translate_batch.call_args.args[0],
+                         [["How long?"], ["5 minutes."], ['"Wait here."']])
+
+
+class RecognitionTests(unittest.TestCase):
+    previous = Reading("The brakes are squeaking.", -0.12)
+    first = Reading("Check the breaks again.", -0.18)
+    alternative = Reading("Check the brakes again.", -0.21)
+
+    def setUp(self):
+        self.audio = np.ones(RATE, dtype=np.float32)
+        self.whisper = Mock()
+        self.whisper.feature_extractor.return_value = np.zeros((80, 3000))
+        self.decoder = SpeechDecoder.__new__(SpeechDecoder)
+        self.decoder.whisper = self.whisper
+        self.decoder.previous = self.previous
+        self.decoder.decode = Mock(return_value=[self.first, self.alternative])
+
+    def test_close_homophone_requires_independent_audio_and_context_agreement(self):
+        self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]
+        self.assertEqual(self.decoder.recognize(self.audio, True, lambda: True), self.alternative.text)
+        self.whisper.encode.assert_called_once()
+        encoded = self.whisper.encode.return_value
+        self.assertEqual(self.decoder.decode.call_args_list, [call(encoded, 3), call(encoded, 2, self.previous)])
+        self.assertIsNone(self.decoder.previous)
+
+    def test_prompt_cannot_introduce_an_unheard_line_or_echo(self):
+        for suggestion in [self.previous, Reading("Check the tires again.", -0.01), Reading(self.alternative.text, -0.9)]:
+            self.decoder.previous = self.previous
+            self.decoder.decode.side_effect = [[self.first, self.alternative], [suggestion]]
+            self.assertEqual(self.decoder.recognize(self.audio, True, lambda: True), self.first.text)
+
+    def test_failed_retry_keeps_original_without_reusing_context(self):
+        self.decoder.decode.side_effect = [[self.first, self.alternative], RuntimeError("decoder failed")]
+        self.assertEqual(self.decoder.recognize(self.audio, True, lambda: True), self.first.text)
+        self.assertIsNone(self.decoder.previous)
+
+    def test_skip_context_for_material_changes_and_poor_matches(self):
+        for first, second in [
+            ("You can leave.", "You can't leave."), ("Never go back.", "Please go back."),
+            ("Pay me 15.", "Pay me 50."), ("Pay me nine.", "Pay me five."),
+            ("I called Ana.", "I called Anna."), ("Try this.", "Try these."),
+            ("Joan is home.", "john is home."), ("The brakes are great.", "the brakes are squeaking."),
+            ("I was driving.", "I am walking."), ("The brakes are great.", self.previous.text),
+            ("Check the brakes.", "Check all the brakes."),
+        ]:
+            choices = [Reading(first, -0.2), Reading(second, -0.23)]
+            self.assertEqual(list(close_alternatives(choices, self.previous)), [], first)
+        far = Reading(self.alternative.text, -0.6)
+        self.assertEqual(list(close_alternatives([self.first, far], self.previous)), [])
+
+    def test_quiet_or_uncertain_result_does_not_seed_the_next_line(self):
+        for result in [[], [Reading("I might be wrong.", -0.72)], [Reading("Yes.", -0.04)],
+                       [Reading("Heard over noise.", -0.1, False)]]:
+            self.decoder.previous = self.previous
+            self.decoder.decode.return_value = result
+            self.decoder.recognize(self.audio, True, lambda: True)
+            self.assertIsNone(self.decoder.previous)
+
+    def test_gap_short_audio_and_backlog_avoid_extra_inference(self):
+        for audio, continuous, budget, width in [
+            (self.audio, False, [True], 3),
+            (self.audio[:RATE // 3], True, [True], 3),
+            (self.audio, True, [False], 1),
+            (self.audio, True, [True, False], 3),
+        ]:
+            self.decoder.previous = self.previous
+            self.decoder.decode.reset_mock()
+            self.decoder.decode.return_value = [self.first, self.alternative][:width]
+            self.assertEqual(self.decoder.recognize(audio, continuous, Mock(side_effect=budget)), self.first.text)
+            self.decoder.decode.assert_called_once_with(self.whisper.encode.return_value, width)
 
 
 class StreamTests(unittest.TestCase):
@@ -136,12 +217,28 @@ class StreamTests(unittest.TestCase):
         thread = threading.Thread(target=feed, args=(source(), pending, eof), daemon=True)
         thread.start()
         self.assertTrue(eof.wait(2))
-        self.assertEqual(pending.get(timeout=1), (8, True))
-        self.assertEqual(pending.get(timeout=1), (9, True))
-        self.assertEqual(pending.get(timeout=1), (10, False))
+        self.assertEqual(pending.get(timeout=1), (8, 8))
+        self.assertEqual(pending.get(timeout=1), (9, 9))
+        self.assertEqual(pending.get(timeout=1), (10, 10))
         self.assertIsNone(pending.get(timeout=1))
         thread.join(1)
         self.assertFalse(thread.is_alive())
+
+    def test_context_resets_on_first_survivor_gap_stale_and_empty(self):
+        models = Mock()
+        models.caption.side_effect = [{"english": "Line"}] * 4 + [None, {"english": "End"}]
+        pending = Mock()
+        # Same clock as live playback, with item 2 lost and item 5 too late.
+        items = [(i, Phrase(np.ones(RATE), end - 1, end))
+                 for i, end in [(0, 1), (1, 2), (3, 3), (4, 10), (5, 11), (6, 14), (7, 15)]]
+        pending.get.side_effect = items + [None]
+        with patch("engine.worker.queue.Queue", return_value=pending), \
+                patch("engine.worker.threading.Thread"), patch("engine.worker.emit") as emit, \
+                patch("engine.worker.monotonic", side_effect=[1, 1, 2, 2, 3, 3, 10, 10, 14, 14, 15, 15]):
+            run(models, 0)
+        self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
+                         [False, True, False, False, False, False])
+        self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
 
 
 if __name__ == "__main__":

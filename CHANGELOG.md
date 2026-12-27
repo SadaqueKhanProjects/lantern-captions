@@ -1,0 +1,29 @@
+# Lantern change log
+
+[Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
+
+## 1.11.1 (build 13)
+
+- Choose **Lantern → About Lantern** to see the installed version and build. The app, ZIP and transcript exports now use the same three-part version as the release tag.
+- Fixed a race that could interrupt captions when the worker skipped queued speech to catch up.
+- Reduced duplicate audio processing and dictionary work. The dictionary and word-order note now share a lookup for the current caption.
+- Preserved the final caption timeout when a late startup event arrives. The transcript format and retention settings are unchanged.
+
+## Earlier releases
+
+In builds 1–12 the app and ZIP omitted the final `.0`. Follow each tag for the original release notes and downloads.
+
+| Version | Build | Main change |
+| --- | ---: | --- |
+| [1.11.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.11.0) | 12 | Mandarin speech with Simplified Chinese, pinyin and English |
+| [1.10.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.10.0) | 11 | Optional session export and flagged lines for review |
+| [1.9.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.9.0) | 10 | Speech adjustments for English and Korean and a single current caption |
+| [1.8.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.8.0) | 9 | Automatic English and Korean detection |
+| [1.7.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.7.0) | 8 | Review until the next session |
+| [1.6.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.6.0) | 7 | Scrolling conversation |
+| [1.5.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.5.0) | 6 | Temporary captions and hourly check-in |
+| [1.4.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.4.0) | 5 | Learning, Natural and Immersion modes |
+| [1.3.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.3.0) | 4 | Context for English speech recognition |
+| [1.2.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.2.0) | 3 | Word dictionary beside the caption |
+| [1.1.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.1.0) | 2 | Current and History views |
+| [1.0.0](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.0.0) | 1 | First self-contained Intel download |

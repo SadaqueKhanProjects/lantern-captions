@@ -13,6 +13,7 @@ if [[ ! -f .build/Lantern.icns || scripts/Icon.swift -nt .build/Lantern.icns ]];
 fi
 cp .build/Lantern.icns "$resources/"
 scripts/runtime "$resources"
+.venv/bin/python scripts/version.py check --app "$app"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 echo "Built $app"

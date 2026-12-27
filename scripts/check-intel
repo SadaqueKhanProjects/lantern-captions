@@ -5,7 +5,10 @@ import re
 import subprocess
 import sys
 
+import version
+
 app = Path(sys.argv[1]).resolve(strict=True)
+version.check(version.read(), app=app)
 resources = app / "Contents/Resources"
 python = resources / "runtime/bin/python3.11"
 for file in (app / "Contents/MacOS/Lantern", python):

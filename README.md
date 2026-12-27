@@ -6,11 +6,11 @@ Practise Mandarin while watching **English or Korean** videos. A floating Mac wi
 
 ## Download for Intel Macs
 
-[Download Lantern 1.9 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.9.0/Lantern-1.9-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.9.0)
+[Download Lantern 1.10 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.10.0/Lantern-1.10-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.10.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.9 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.10 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -19,7 +19,7 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 ## Watch a video
 
 1. Open **Lantern.app** and drag the title bar beside the video. **Preview** shows one example with capture off. It disappears when you start listening.
-2. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
+2. For an optional [agent review](#export-a-transcript-for-agent-review), tick **Keep transcript for review** first. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
 3. Wait for **Listening** and play English or Korean dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
 4. Click **Stop** to finish a session. Lantern stops capturing audio and keeps the last caption and its dictionary open for review.
 5. Click **New session** to start over. Once Lantern reaches **Listening**, the last caption clears even before the first new sentence. If you cancel during setup or the connection fails, the last caption stays available.
@@ -80,13 +80,24 @@ Click a word to highlight its characters and pinyin in the sentence. An arrow in
 
 The dictionary groups Chinese characters into words and includes simple explanations for grammar particles. A word may have several English meanings. The matching uses the displayed pronunciation and the English line as clues, so a definition can be wrong for the scene. Unrecognised compounds may be split into smaller words. Names and slang can be missing.
 
-## Keep only the current caption
+## Current caption and expiry
 
-Each completed caption replaces the previous one, including its dictionary, learning notes and any revealed English. There is no transcript list or search. If the current caption is longer than the panel, you can scroll through that caption.
+The window shows one caption at a time, including its dictionary, learning notes and any revealed English. By default, each caption replaces the previous one in memory. If the current caption is longer than the panel, you can scroll through that caption.
 
 - Click the trash icon to remove it immediately. You can also right-click the caption to copy or remove it.
 - **Stop** keeps the last caption until you start listening again, quit or the caption reaches 24 hours old, whichever comes first. Closing the window quits Lantern.
 - Choosing **Keep listening** at the hourly check-in continues the same session without extending the caption’s expiry time.
+
+## Export a transcript for agent review
+
+1. Before listening, tick **Keep transcript for review**. This keeps the captions for one session in memory. Leave it unchecked for **Export last caption** only. Earlier lines cannot be recovered later.
+2. While watching, click **Flag line** to mark a caption that sounds wrong. Click again to undo. The trash button removes the current line from future exports.
+3. Click **Stop** and wait for the last phrase. You can flag that phrase using the flag in the toolbar. Click **Export transcript**, choose where to save the JSON file and select **Show in Finder** to locate it.
+4. Check the file before attaching it to an agent. It can include dialogue from any app, hidden English and alternate readings. See the [review prompt and field guide](docs/agent-review.md).
+
+<img src="docs/export.png" width="652" alt="Stopped Lantern session with two lines, one flag and the Export transcript button">
+
+**Export before starting again or quitting.** Clear removes the transcript in memory. Each line expires after 24 hours, and a new successful session or quitting clears the whole buffer. Tick **Keep next transcript for review** to collect another session. Files you save yourself stay until you delete them.
 
 ## Build the Intel ZIP from source
 
@@ -110,7 +121,7 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 - ScreenCaptureKit supplies the Mac audio mix, including speech from other apps. Lantern registers only an audio output. It does not request microphone input, read screen images or change system volume.
 - Listening uses local models and private process pipes. No account, API key, remote transcription service or local network server is needed.
-- Audio and captions stay in memory. Lantern does not write new transcripts to disk. This applies to all reading modes, including English hidden in Immersion.
+- Audio stays in memory. Lantern writes a transcript only when you explicitly export it. No audio, video, window titles or device identifiers are included. The app sends nothing to an agent. Choose a local folder if you want to avoid cloud sync.
 - On launch, Lantern checks its old Sessions folder. It removes verified transcript files from versions 1.1–1.4. Only the latest eligible caption under 24 hours old can appear, with its remaining time. It leaves unrelated files alone. If an old file cannot be safely verified or removed, check **Reading settings** and review the folder in Finder.
 - Lantern also remembers window and reading preferences. Text you explicitly copy goes to the system clipboard. Copies and backups outside the app are outside Lantern.
 - Protected players may block capture. If only one player stays silent, try an ordinary local video to check the system audio permission.
@@ -163,7 +174,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.9-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.10-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio

@@ -3,6 +3,7 @@
 from pathlib import Path
 import hashlib
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,8 @@ def main():
     os.chdir(Path(__file__).resolve().parents[1])
     build = Path(".build")
     build.mkdir(exist_ok=True)
-    output = build / "Lantern-1.0-Intel.zip"
+    version = plistlib.loads(Path("Resources/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    output = build / f"Lantern-{version}-Intel.zip"
     with tempfile.TemporaryDirectory(dir=build) as staging:
         app = Path(staging) / "Lantern.app"
         compile_app(app)

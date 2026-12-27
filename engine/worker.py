@@ -15,6 +15,10 @@ from time import monotonic
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+# The two speech models and translators take turns. Let idle OpenMP
+# workers yield their cores to the next model and to the video player.
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+os.environ.setdefault("KMP_BLOCKTIME", "0")
 
 # Keep native diagnostics (notably Intel MKL warnings written directly to
 # descriptor 1) out of the app's JSON stream, even during model imports.
@@ -337,14 +341,18 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def recognize(self, audio, continuous, can_refine):
+    def encode_english(self, audio, compact):
         from faster_whisper.audio import pad_or_trim
 
+        # Even a merged phrase lasts at most 4.5 s. Only the trailing
+        # silence changes when the language pass is slow or audio queues up.
+        features = self.whisper.feature_extractor(audio)
+        return self.whisper.encode(pad_or_trim(features, length=1200 if compact else 2200))
+
+    def recognize(self, audio, continuous, can_refine, *, compact=False):
         previous = self.previous if continuous else None
         self.previous = None
-        # Keep the English model's long silence tail for recognition quality,
-        # but leave CPU time for the multilingual pass on older Macs.
-        encoded = self.whisper.encode(pad_or_trim(self.whisper.feature_extractor(audio), length=2200))
+        encoded = self.encode_english(audio, compact)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if not readings:
@@ -458,8 +466,15 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
+    def warm_up(self):
+        # Initialize both encoders before the app starts sending live audio.
+        silence = np.zeros(RATE // 4, dtype=np.float32)
+        self.korean.detect(silence, None)
+        self.speech.encode_english(silence, compact=True)
+
     def caption(self, audio, *, continuous, can_refine):
         prior = self.language if continuous else None
+        start = monotonic()
         language, encoded = self.korean.detect(audio, prior)
         self.language = None
         # A translated line must never bias the next English transcription.
@@ -468,7 +483,10 @@ class Models:
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine)
         else:
-            english = self.speech.recognize(audio, prior == "en", can_refine)
+            # A 600-frame detection pass taking a quarter of the refinement
+            # budget leaves little time for a full 2,200-frame English pass.
+            compact = monotonic() - start >= REFINE_LAG / 4 or not can_refine()
+            english = self.speech.recognize(audio, prior == "en", can_refine, compact=compact)
         if not english:
             return None
 
@@ -574,6 +592,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         models = Models(args.models)
+        models.warm_up()
     except Exception:
         emit("error", message="Could not load the local language models. Run setup again.")
         sys.exit(1)

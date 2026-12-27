@@ -23,6 +23,24 @@ def fake_models():
 
 
 class BilingualTests(unittest.TestCase):
+    def test_warm_up_never_sets_language_or_decodes_a_caption(self):
+        model = fake_models()
+        model.language = None
+        model.warm_up()
+        self.assertIsNone(model.language)
+        self.assertFalse(model.korean.detect.call_args.args[0].any())
+        self.assertFalse(model.speech.encode_english.call_args.args[0].any())
+        model.speech.recognize.assert_not_called()
+        model.korean.to_english.assert_not_called()
+
+    def test_slow_detection_and_backlog_reduce_english_padding_per_phrase(self):
+        model = fake_models()
+        model.speech.recognize.return_value = "Thank you."
+        for elapsed, available, compact in [(0.5, True, True), (0.1, False, True), (0.1, True, False)]:
+            with patch("engine.worker.monotonic", side_effect=[0, elapsed]):
+                model.caption(None, continuous=False, can_refine=lambda: available)
+            self.assertEqual(model.speech.recognize.call_args.kwargs["compact"], compact)
+
     def test_switches_on_clear_speech_and_uses_context_for_short_replies(self):
         def detect(en, ko, prior, seconds=1):
             return input_language({"<|en|>": en, "<|ko|>": ko}, prior, seconds)
@@ -102,7 +120,7 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual(ko["chinese"], "这太简单了！")
         self.assertIsNone(model.speech.previous)
         en = model.caption(None, continuous=True, can_refine=budget)
-        model.speech.recognize.assert_called_once_with(None, False, budget)
+        model.speech.recognize.assert_called_once_with(None, False, budget, compact=False)
         self.assertEqual(en["sourceLanguage"], "en")
         self.assertIsNone(model.caption(None, continuous=False, can_refine=budget))
         self.assertIsNone(model.language)
@@ -228,6 +246,16 @@ class RecognitionTests(unittest.TestCase):
         self.decoder.whisper = self.whisper
         self.decoder.previous = self.previous
         self.decoder.decode = Mock(return_value=[self.first, self.alternative])
+
+    def test_compact_padding_preserves_the_longest_merged_phrase(self):
+        features = np.ones((80, 450))
+        self.whisper.feature_extractor.return_value = features
+        for compact, frames in [(True, 1200), (False, 2200)]:
+            self.decoder.encode_english(self.audio, compact)
+            padded = self.whisper.encode.call_args.args[0]
+            self.assertEqual(padded.shape, (80, frames))
+            np.testing.assert_array_equal(padded[:, :450], features)
+            self.assertFalse(padded[:, 450:].any())
 
     def test_close_homophone_requires_independent_audio_and_context_agreement(self):
         self.decoder.decode.side_effect = [[self.first, self.alternative], [self.alternative]]

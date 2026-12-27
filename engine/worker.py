@@ -431,6 +431,11 @@ def input_language(scores, previous, seconds):
     english = probability("en")
     winner = max(("ko", "zh"), key=probability)
     strongest = probability(winner)
+    # A word ending split off by the segmenter can narrowly favour the
+    # other language. Keep the preceding language only for a weak near-tie.
+    if (previous in ("ko", "zh") and seconds < 0.75 and english < 0.55
+            and 0.12 <= strongest < 0.5 and strongest <= 1.5 * probability(previous)):
+        return previous
     if strongest >= 0.5 or (strongest >= 0.12 and strongest > 2 * english):
         return winner
     if previous in ("ko", "zh") and seconds < 1.25 and english < 0.55 and probability(previous) >= 0.02:
@@ -572,13 +577,26 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
-    def detect(self, audio, previous, *, trace=None):
+    def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
         whisper = self.multilingual
         encoded = whisper.encode(speech_features(whisper, audio, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
+        seconds = len(audio) / RATE
+        language = input_language(scores, previous, seconds)
+        # Noise can skew the short window towards the wrong language. If
+        # both have substantial support, check Whisper's full window with
+        # silence padding. Never wait for more audio or retry under backlog.
+        if (language in ("ko", "zh") and seconds >= 1.25
+                and scores.get("<|ko|>", 0) >= 0.1 and scores.get("<|zh|>", 0) >= 0.1
+                and can_refine()):
+            full = whisper.encode(speech_features(whisper, audio, 3000))
+            checked = dict(whisper.model.detect_language(full)[0])
+            other = "zh" if language == "ko" else "ko"
+            if checked.get(f"<|{other}|>", 0) > 0.5:
+                language, encoded, scores = other, full, checked
         if trace is not None:
             trace.scores = scores
-        return input_language(scores, previous, len(audio) / RATE), encoded
+        return language, encoded
 
     def warm_up(self):
         # Initialize both encoders before the app starts sending live audio.
@@ -589,7 +607,7 @@ class Models:
     def caption(self, audio, *, continuous, can_refine, finishing=lambda: False):
         prior = self.language if continuous else None
         trace = RecognitionTrace()
-        language, encoded = self.detect(audio, prior, trace=trace)
+        language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
         recognizer = "base.multilingual"
         self.language = None
         # A translated line must never bias the next English transcription.
@@ -605,6 +623,11 @@ class Models:
         elif language == "ko":
             self.speech.previous = None
             english = self.korean.to_english(encoded, can_refine, trace=trace)
+            # A detached Korean sentence ending can translate as "All of
+            # it." Keep the previous caption for this uncertain fragment.
+            if (prior == "ko" and trace.readings and trace.readings[0].text.rstrip(".") == "다"
+                    and len(audio) < 0.75 * RATE and trace.scores.get("<|ko|>", 0) < 0.5):
+                return None
         elif not can_refine() and not finishing():
             # Reuse features only for a live backlog. Keep beam search on
             # this single pass, but never seed another prompt from it.

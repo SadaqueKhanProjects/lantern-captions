@@ -205,7 +205,8 @@ class BilingualTests(unittest.TestCase):
         self.assertIsNone(model.language)
         self.assertEqual(model.caption(None, continuous=True, can_refine=budget)["sourceLanguage"], "ko")
         self.assertEqual(model.detect.call_args_list,
-                         [call(None, language, trace=ANY) for language in ("en", "ko", None, None)])
+                         [call(None, language, trace=ANY, can_refine=budget)
+                          for language in ("en", "ko", None, None)])
 
 
 class MandarinTests(unittest.TestCase):
@@ -240,6 +241,45 @@ class MandarinTests(unittest.TestCase):
         self.assertEqual(detect(0.31, 0.04, 0.11, "zh", 2), "en")
         self.assertEqual(detect(0.31, 0.04, 0.11), "en")
         self.assertEqual(detect(0.02, float("nan"), 0.96), "zh")
+        self.assertEqual(detect(0.03, 0.10, 0.13, "ko", 0.48), "ko")
+        self.assertEqual(detect(0.03, 0.13, 0.10, "zh", 0.48), "zh")
+        self.assertEqual(detect(0.03, 0.10, 0.81, "ko", 0.48), "zh")
+
+    def test_recheck_competing_languages_only_with_time_and_a_clear_result(self):
+        del self.model.detect
+        audio = np.tile(self.audio, 3)
+        for available, second_score, expected in [(True, 0.71, "ko"), (True, 0.4, "zh"), (False, 0.71, "zh")]:
+            with self.subTest(available=available, second_score=second_score):
+                whisper = self.model.multilingual = Mock()
+                whisper.feature_extractor.return_value = np.zeros((80, 330), dtype=np.float32)
+                whisper.encode.side_effect = ["short", "full"]
+                whisper.model.detect_language.side_effect = [
+                    [[("<|zh|>", 0.80), ("<|ko|>", 0.14)]],
+                    [[("<|ko|>", second_score), ("<|zh|>", 0.17)]],
+                ]
+                trace = SimpleNamespace()
+                language, encoded = self.model.detect(audio, None, trace=trace, can_refine=lambda: available)
+                self.assertEqual(language, expected)
+                self.assertEqual(encoded, "full" if expected == "ko" else "short")
+                self.assertEqual(trace.scores["<|ko|>"], second_score if expected == "ko" else 0.14)
+                self.assertEqual([c.args[0].shape[1] for c in whisper.encode.call_args_list],
+                                 [800, 3000] if available else [800])
+
+    def test_uncertain_korean_ending_does_not_replace_the_previous_line(self):
+        def ending(encoded, can_refine, *, trace):
+            trace.readings = [Reading("다.", -0.5)]
+            trace.scores = {"<|ko|>": 0.10, "<|zh|>": 0.13}
+            return "All of it."
+
+        self.model.detect.return_value = "ko", "encoded"
+        self.model.language = "ko"
+        self.model.korean.to_english.side_effect = ending
+        audio = self.audio[:RATE // 2]
+        self.assertIsNone(self.model.caption(audio, continuous=True, can_refine=lambda: True))
+        self.model.translator.translate_batch.assert_not_called()
+        with patch("engine.worker.translate", return_value=("全部。", None)):
+            line = self.model.caption(audio, continuous=False, can_refine=lambda: True)
+        self.assertEqual(line["sourceText"], "다.")
 
     def test_direct_study_line_and_english_translation_use_one_reading(self):
         del self.model.detect

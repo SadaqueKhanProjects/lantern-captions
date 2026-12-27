@@ -177,13 +177,12 @@ struct TranscriptStore {
 
     /// Read only the private files written by older versions. Even an expired
     /// session must pass all validation before its original file can be removed.
-    func migrateLegacy(now: Date, lifetime: TimeInterval)
-        -> (sessions: [(id: UUID, started: Date, lines: [HistoryLine])], failed: Bool) {
+    func migrateLegacy(now: Date, lifetime: TimeInterval) -> (line: HistoryLine?, failed: Bool) {
         let instant = ContinuousClock.now
         guard lifetime.isFinite, lifetime > 0, now.timeIntervalSince1970.isFinite,
-              let scan = try? scan() else { return ([], true) }
+              let scan = try? scan() else { return (nil, true) }
         var failed = scan.failed
-        var sessions: [(UUID, Date, [HistoryLine])] = []
+        var latest: HistoryLine?
         for item in scan.items {
             do {
                 let lines = try read(item)
@@ -194,25 +193,18 @@ struct TranscriptStore {
                     failed = true
                     continue
                 }
-                let recent = lines.compactMap { line -> HistoryLine? in
-                    let age = now.timeIntervalSince(line.timestamp)
-                    guard age < lifetime, age >= -60 else { return nil }
-                    // A small clock correction must never extend retention.
-                    return HistoryLine(offset: age < 0 ? Int(elapsed) : line.offset, caption: line.caption,
-                                       timestamp: min(line.timestamp, now), recorded: instant - .seconds(max(0, age)))
-                }
                 try removeVerified(item)
-                if !recent.isEmpty { sessions.append((item.id, item.started, recent)) }
+                // Recordings can overlap. Only the newest eligible caption
+                // survives migration, with its original remaining lifetime.
+                guard let line = lines.last(where: { now.timeIntervalSince($0.timestamp) >= -60 }) else { continue }
+                let age = max(0, now.timeIntervalSince(line.timestamp))
+                let timestamp = min(line.timestamp, now)
+                guard age < lifetime else { continue }
+                if let latest, timestamp <= latest.timestamp { continue }
+                latest = HistoryLine(offset: age == 0 ? Int(elapsed) : line.offset, caption: line.caption,
+                                     timestamp: timestamp, recorded: instant - .seconds(age))
             } catch { failed = true }
         }
-        return (sessions, failed)
-    }
-}
-
-extension HistoryLine {
-    func matches(_ term: String) -> Bool {
-        [caption.english, caption.chinese, caption.pinyin, caption.literal].contains {
-            $0?.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
+        return (latest, failed)
     }
 }

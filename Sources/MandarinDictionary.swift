@@ -81,6 +81,8 @@ actor MandarinDictionary {
 
     func words(for caption: Caption) throws -> [CaptionWord] {
         try open()
+        // The shared tokenizer otherwise keeps the last lookup after the caption clears.
+        defer { tokenizer.string = nil }
         let text = caption.chinese
         let pinyin = caption.pinyin as NSString
         let pieces = Self.parts(in: text)

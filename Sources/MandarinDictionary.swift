@@ -108,7 +108,6 @@ actor MandarinDictionary {
         let syllables = Self.parts(in: caption.pinyin)
         var offset = 0
         var result: [CaptionWord] = []
-        defer { tokenizer.string = nil }
 
         // If old or edited text has inconsistent spacing, use dictionary readings
         // rather than shifting every subsequent word by one syllable.
@@ -202,17 +201,21 @@ actor MandarinDictionary {
     }
 
     private static func meanings(reading: String, rows: [Entry], sentence: String, explanation: String?) -> [String] {
-        let exact = rows.filter { $0.reading == reading }
-        let similar = rows.filter { $0.reading.compare(reading, options: [.diacriticInsensitive, .caseInsensitive]) == .orderedSame }
-        let matches = !exact.isEmpty ? exact : !similar.isEmpty ? similar : rows
+        // Most words match exactly. Only fold accents when no exact reading exists.
+        var matches = rows.filter { $0.reading == reading }
+        if matches.isEmpty {
+            matches = rows.filter {
+                $0.reading.compare(reading, options: [.diacriticInsensitive, .caseInsensitive]) == .orderedSame
+            }
+        }
+        if matches.isEmpty { matches = rows }
         let senses = matches.flatMap(\.meanings)
         // Prefer a concise sense echoed by the spoken English when one is available.
-        let echoed = senses.first { sense in
+        let first = explanation ?? senses.first { sense in
             let phrase = sense.lowercased()
             let base = phrase.hasPrefix("to ") ? String(phrase.dropFirst(3)) : phrase
             return base.count >= 3 && base.count <= 32 && sentence.contains(" \(base) ")
         }
-        let first = explanation ?? echoed
         var seen = Set(first?.lowercased().components(separatedBy: " / ") ?? [])
         return [first].compactMap { $0 } + senses.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }

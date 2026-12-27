@@ -11,7 +11,10 @@ enum PlaybackTests {
         let ready = DispatchSemaphore(value: 0)
         let received = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
+        // CI captures stdout through a pipe. Keep timing and warning evidence
+        // even when a missed deadline triggers a precondition below.
         let worker = CaptionWorker { event in
+            defer { fflush(stdout) }
             switch event {
             case .ready: ready.signal()
             case .caption(let line):
@@ -34,8 +37,9 @@ enum PlaybackTests {
         }
         // Leave the pipe open to simulate a paused player.
         Thread.sleep(forTimeInterval: 2.5)
-        for _ in 0..<3 {
-            precondition(received.wait(timeout: .now()) == .success, "Expected at least three captions")
+        for count in 0..<3 {
+            precondition(received.wait(timeout: .now()) == .success,
+                         "Received \(count) of 3 required captions before the playback deadline")
         }
         worker.finish()
         precondition(finished.wait(timeout: .now() + 15) == .success, "Worker did not finish cleanly")

@@ -1,16 +1,16 @@
 # Lantern Captions
 
-Practise Mandarin while watching **English or Korean** videos. A floating Mac window shows tone-marked pinyin, Simplified Chinese and an English caption. Lantern listens to system playback, so you can use a browser, a local player or headphones without installing a Chrome extension or changing the audio output.
+Practise Mandarin while watching **English, Korean or Mandarin** videos. A floating Mac window shows tone-marked pinyin, Simplified Chinese and an English caption. Lantern listens to system playback, so you can use a browser, a local player or headphones without installing a Chrome extension or changing the audio output.
 
 <img src="docs/lantern.png" width="652" alt="Learning mode with pinyin, 我快迟到了, the original English, its literal meaning and four dictionary entries">
 
 ## Download for Intel Macs
 
-[Download Lantern 1.10 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.10.0/Lantern-1.10-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.10.0)
+[Download Lantern 1.11 for Intel Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/download/v1.11.0/Lantern-1.11-Intel.zip) · [Release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/tag/v1.11.0)
 
 The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
 
-1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.10 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
+1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern 1.11 removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
@@ -20,7 +20,7 @@ The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download an
 
 1. Open **Lantern.app** and drag the title bar beside the video. **Preview** shows one example with capture off. It disappears when you start listening.
 2. For an optional [agent review](#export-a-transcript-for-agent-review), tick **Keep transcript for review** first. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
-3. Wait for **Listening** and play English or Korean dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
+3. Wait for **Listening** and play English, Korean or Mandarin dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
 4. Click **Stop** to finish a session. Lantern stops capturing audio and keeps the last caption and its dictionary open for review.
 5. Click **New session** to start over. Once Lantern reaches **Listening**, the last caption clears even before the first new sentence. If you cancel during setup or the connection fails, the last caption stays available.
 
@@ -39,9 +39,13 @@ The timer starts when listening begins, including silent playback. A separate wi
 
 The panel resizes from its edges. When a caption is taller than the window, Lantern shows its beginning so you can read the pinyin first. Scroll down to see the rest. If a full-screen player covers the panel, use a windowed player and place Lantern alongside it.
 
-## Watch a Korean drama
+## Watch in Mandarin or Korean
 
-Click **Start listening** as usual. Lantern detects the language of each phrase, so you can switch between English and Korean in one session. There is no language setting to change.
+Click **Start listening** as usual. Lantern detects the language of each phrase, so you can switch between English, Korean and Mandarin in one session. There is no language setting to change.
+
+For spoken Mandarin, **From Mandarin** marks the English translation. The characters follow the original Mandarin wording in Simplified Chinese. Pinyin, the dictionary and the word-order note all use that same text. For example, 我想喝一杯咖啡 appears with *Wǒ xiǎng hē yī bēi kā fēi* and “I want a cup of coffee.” You can hide the translation with **Immersion**. This mode recognises spoken Mandarin. Cantonese and other Chinese languages are outside its scope.
+
+<img src="docs/mandarin.png" width="652" alt="Simulated Mandarin study caption with 你决定吧, tone-marked pinyin, English, a word-order note and a dictionary">
 
 For Korean dialogue, **From Korean** marks a translated English line. The dictionary and learning notes explain the Mandarin. When English is hidden, the label is hidden too. You can use **Show English** in Immersion to reveal the translation.
 
@@ -128,9 +132,11 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 ## Timing and language quality
 
-See the [video test results](docs/speech-evaluation.md) for English and South Korean speech at different speeds and noise levels. The tests measure speech recognition, caption timing and whether the Mandarin keeps the original meaning.
+See the [Mandarin input evaluation](docs/mandarin-evaluation.md) and [video test results](docs/speech-evaluation.md) for English and South Korean speech at different speeds and noise levels. The tests measure speech recognition, caption timing and whether the Mandarin keeps the original meaning.
 
 Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 4.35 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
+
+For Mandarin speech, Lantern normally uses the local X-ASR recogniser, including when finishing the last phrase. If a live backlog builds up, it can reuse the multilingual detector’s audio features with Whisper instead. In both cases the recognised words go straight to pinyin and the dictionary. The English translation is generated separately. Homophones such as 他 and 她 can be indistinguishable in speech, and names, split sentences or prices can be mistranslated.
 
 For English speech, Lantern checks up to three possible readings of each clip. If two readings sound nearly as likely and differ by a single word, Lantern can use the last clear line to help decide. For example, after “The brakes are squeaking”, “check the brakes” may make more sense than “check the breaks”. The replacement must also be one of the original audio candidates. The check avoids changing digits, common number words, negations and apparent names.
 
@@ -145,15 +151,15 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [worker.py](engine/worker.py) uses Silero to find speech. Multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. Both paths share the Argos English-to-Chinese model and pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
+2. [worker.py](engine/worker.py) uses Silero to find speech. Multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. English and Korean share the Argos English-to-Chinese model. Mandarin uses [X-ASR](https://huggingface.co/GilgameshWind/X-ASR-zh-en) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), OpenCC for Simplified Chinese and Argos Chinese-to-English. All three paths use pypinyin. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and temporary captions. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CurrentCaption.swift](Sources/CurrentCaption.swift) shows the current sentence and its timestamp.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
-[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c), [multilingual Whisper](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66), the [INT8 conversion](https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d) of [Helsinki-NLP OPUS-MT Korean to English](https://huggingface.co/Helsinki-NLP/opus-mt-ko-en) and Argos English to Chinese 1.9. The Korean model uses the Apache 2.0 licence. See the [bundled notices](Resources/Notices/README.txt). The Argos package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS model is licensed under CC BY 4.0. Its attribution is retained in `models/translate/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
+[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c), [multilingual Whisper](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66), the [INT8 conversion](https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d) of [Helsinki-NLP OPUS-MT Korean to English](https://huggingface.co/Helsinki-NLP/opus-mt-ko-en) and both directions of Argos Chinese–English 1.9. The Korean model uses the Apache 2.0 licence. See the [bundled notices](Resources/Notices/README.txt). The Argos package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS models are licensed under CC BY 4.0. Their attribution is retained in `models/translate/README.md` and `models/mandarin/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
 
 ## Verification
 
-Run these checks after setup and build. The playback test streams synthetic English through the Swift pipes and packaged models. The Korean test uses the local Samantha and Yuna voices to check both language switches, English meaning, Mandarin and pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
+Run these checks after setup and build. The playback test streams synthetic English through the Swift pipes and packaged models. The three-language test uses the local Samantha, Yuna and Tingting voices to check all six switch directions, Mandarin source text, English meaning and tone-marked pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
 
 ```sh
 .venv/bin/python -m unittest discover -s engine/tests -v
@@ -174,7 +180,7 @@ This check runs the full recognition path without a playback deadline. It measur
 To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-ditto -x -k .build/Lantern-1.10-Intel.zip ".build/Intel Download"
+ditto -x -k .build/Lantern-1.11-Intel.zip ".build/Intel Download"
 python3 scripts/check-intel ".build/Intel Download/Lantern.app"
 LANTERN_ARCH=x86_64 scripts/swiftc Sources/SystemAudio.swift Tests/SystemAudioTests.swift -o .build/intel-audio
 .build/intel-audio
@@ -184,4 +190,4 @@ LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Con
 scripts/test-korean ".build/Intel Download/Lantern.app/Contents/Resources"
 ```
 
-To check live capture after granting access, play English dialogue, switch to a Korean clip and switch back. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.
+To check live capture after granting access, play English dialogue, switch to Korean, then Mandarin and back to English. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.

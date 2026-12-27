@@ -10,6 +10,9 @@ enum HistoryPage: Equatable {
 struct HistoryView: View {
     @ObservedObject var session: Session
     var popOut: ((HistoryPage) -> Void)?
+    @Binding var reviewed: Caption?
+    @Binding var dictionary: Bool
+    let highlight: CaptionWord?
     @State private var page: HistoryPage
     @State private var loaded: [HistoryLine] = []
     @State private var removal: SavedSession?
@@ -19,8 +22,12 @@ struct HistoryView: View {
     @FocusState private var focused: Bool
     @AppStorage("size") private var size = 1.0
 
-    init(session: Session, initial: HistoryPage? = nil, popOut: ((HistoryPage) -> Void)? = nil) {
+    init(session: Session, initial: HistoryPage? = nil, reviewed: Binding<Caption?>,
+         dictionary: Binding<Bool>, highlight: CaptionWord?, popOut: ((HistoryPage) -> Void)? = nil) {
         self.session = session
+        _reviewed = reviewed
+        _dictionary = dictionary
+        self.highlight = highlight
         self.popOut = popOut
         let hasSession = session.active || !session.lines.isEmpty
         _page = State(initialValue: initial ?? (hasSession ? .current : .sessions))
@@ -83,6 +90,7 @@ struct HistoryView: View {
     }
 
     private func showLibrary() {
+        reviewed = nil
         page = .sessions
         query = ""
         searching = false
@@ -196,6 +204,7 @@ struct HistoryView: View {
                     }.buttonStyle(.plain)
                     Spacer(minLength: 0)
                     Button {
+                        reviewed = results.last?.caption
                         reader.scrollTo("end", anchor: .bottom)
                     } label: {
                         Label("Latest", systemImage: "arrow.down").foregroundStyle(muted)
@@ -224,14 +233,19 @@ struct HistoryView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(results) { line in
+                                let reading = dictionary && reviewed?.id == line.id
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack {
                                         Text(line.timecode).font(.system(size: 12, design: .monospaced))
                                             .foregroundStyle(mint)
                                         Spacer()
+                                        tool(reading ? "book.fill" : "book", "Look up this caption", reading) {
+                                            reviewed = line.caption
+                                            dictionary = true
+                                        }
                                         tool("doc.on.doc", "Copy caption") { copyCaption(line.caption) }
                                     }
-                                    CaptionText(caption: line.caption, scale: size * 0.76)
+                                    CaptionText(caption: line.caption, scale: size * 0.76, highlight: reading ? highlight : nil)
                                         .padding(.bottom, 14)
                                     Divider()
                                 }
@@ -251,6 +265,13 @@ struct HistoryView: View {
                     }
                 }
             }
+            .onChange(of: results.last?.id, initial: true) { _, _ in
+                // Retain the phrase being studied while incoming speech extends the transcript.
+                if reviewed == nil || !results.contains(where: { $0.id == reviewed?.id }) {
+                    reviewed = (page == .current && query.isEmpty ? results.last : results.first)?.caption
+                }
+            }
+            .onChange(of: query) { _, _ in reviewed = results.first?.caption }
         }
     }
 }

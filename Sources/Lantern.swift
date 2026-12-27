@@ -39,13 +39,34 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let view = CaptionView(session: session, pinWindow: { [weak self] pinned in
             self?.panel.level = pinned ? .floating : .normal
             self?.historyPanel?.level = pinned ? .floating : .normal
-        }, openHistory: { [weak self] page in self?.showHistory(page) })
+        }, openHistory: { [weak self] page in self?.showHistory(page) },
+           resizeDictionary: { [weak self] visible in
+               guard let self else { return }
+               self.resize(self.panel, dictionary: visible)
+           })
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
         window.setFrameAutosaveName("LanternPanel")
+        let defaults = UserDefaults.standard
+        let visible = defaults.object(forKey: "dictionary") as? Bool ?? true
+        resize(window, dictionary: visible, restoring: defaults.bool(forKey: "dictionarySized"))
+        defaults.set(true, forKey: "dictionarySized")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // Keep the caption side at its existing width when showing or hiding the dictionary.
+    private func resize(_ window: NSPanel, dictionary visible: Bool, restoring: Bool = false) {
+        let area = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? window.frame
+        let minWidth: CGFloat = 334 + (visible ? dictionaryWidth : 0)
+        var frame = window.frame
+        let change: CGFloat = restoring ? 0 : (visible ? dictionaryWidth : -dictionaryWidth)
+        let width = min(area.width, max(minWidth, frame.width + change))
+        frame.origin.x = min(area.maxX - width, max(area.minX, frame.maxX - width))
+        frame.size.width = width
+        window.contentMinSize = NSSize(width: minWidth, height: window === panel ? 238 : 220)
+        window.setFrame(frame, display: true)
     }
 
     private func showHistory(_ page: HistoryPage) {
@@ -68,12 +89,15 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titlebarSeparatorStyle = .none
         window.contentMinSize = NSSize(width: 334, height: 220)
         window.delegate = self
-        let view = HistoryView(session: session, initial: page)
-            .padding(.top, 8).background(lanternBackground).preferredColorScheme(.dark)
+        let view = HistoryPanel(session: session, initial: page) { [weak self, weak window] visible in
+            guard let window else { return }
+            self?.resize(window, dictionary: visible)
+        }
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
         window.setFrameAutosaveName("LanternHistory")
+        resize(window, dictionary: UserDefaults.standard.bool(forKey: "reviewDictionary"), restoring: true)
         window.setFrame(window.constrainFrameRect(window.frame, to: panel.screen), display: false)
         window.makeKeyAndOrderFront(nil)
     }

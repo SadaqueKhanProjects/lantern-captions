@@ -11,6 +11,9 @@ struct CaptionView: View {
     @ObservedObject var session: Session
     var pinWindow: (Bool) -> Void
     var openHistory: (HistoryPage) -> Void
+    var resizeDictionary: (Bool) -> Void = { _ in }
+    @AppStorage("dictionary") private var dictionary = true
+    @State private var reviewed: Caption?
     @AppStorage("pin") private var pinned = true
     @AppStorage("size") private var size = 1.0
     @AppStorage("english") private var showEnglish = true
@@ -24,20 +27,40 @@ struct CaptionView: View {
     @State private var copyTask: Task<Void, Never>?
 
     private var example: Bool { session.phase == .idle }
+    private var studyCaption: Caption? {
+        if history { return reviewed }
+        if session.issue != nil { return nil }
+        return example ? preview : session.current
+    }
+
     var body: some View {
+        DictionaryLayout(caption: studyCaption, visible: $dictionary, history: history) { word in
+            panel(word)
+        }
+        .background(lanternBackground.opacity(opacity))
+        .preferredColorScheme(.dark)
+        .onAppear { pinWindow(pinned) }
+        .onChange(of: dictionary) { _, value in resizeDictionary(value) }
+        .onChange(of: pinned) { _, value in pinWindow(value) }
+        .onChange(of: history) { _, active in if !active { reviewed = nil } }
+        .onChange(of: session.issue) { _, problem in if problem != nil { history = false } }
+        .onChange(of: session.current?.id) { _, _ in copied = false }
+    }
+
+    private func panel(_ word: CaptionWord?) -> some View {
         VStack(spacing: 0) {
             header
             if history {
-                HistoryView(session: session) { page in
+                HistoryView(session: session, reviewed: $reviewed, dictionary: $dictionary, highlight: word) { page in
                     openHistory(page)
                     history = false
                 }
             } else if let issue = session.issue {
                 problem(issue)
             } else if let current = session.current {
-                reading(current)
+                reading(current, word)
             } else if example {
-                reading(preview)
+                reading(preview, word)
             } else {
                 waiting
             }
@@ -60,12 +83,6 @@ struct CaptionView: View {
             }
             footer
         }
-        .background(lanternBackground.opacity(opacity))
-        .preferredColorScheme(.dark)
-        .onAppear { pinWindow(pinned) }
-        .onChange(of: pinned) { _, value in pinWindow(value) }
-        .onChange(of: session.issue) { _, problem in if problem != nil { history = false } }
-        .onChange(of: session.current?.id) { _, _ in copied = false }
     }
 
     private var header: some View {
@@ -76,6 +93,9 @@ struct CaptionView: View {
             }
             .labelsHidden().pickerStyle(.segmented).frame(width: 164)
             Spacer(minLength: 0)
+            if !dictionary {
+                tool("sidebar.left", "Show dictionary") { dictionary = true }
+            }
             if !history {
                 if let line = session.current {
                     tool(copied ? "checkmark" : "doc.on.doc", "Copy current caption") {
@@ -88,7 +108,10 @@ struct CaptionView: View {
                         }
                     }
                 } else if example {
-                    Text("Preview").font(.callout).foregroundStyle(muted)
+                    ViewThatFits(in: .horizontal) {
+                        Text("Preview").fixedSize()
+                        Image(systemName: "eye").help("Preview")
+                    }.font(.callout).foregroundStyle(muted)
                 }
             }
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
@@ -101,13 +124,13 @@ struct CaptionView: View {
         .padding(.leading, 23).padding(.trailing, 15).frame(height: 48)
     }
 
-    private func reading(_ caption: Caption) -> some View {
+    private func reading(_ caption: Caption, _ word: CaptionWord?) -> some View {
         ViewThatFits(in: .vertical) {
-            CaptionText(caption: caption, scale: size)
-            CaptionText(caption: caption, scale: size * 0.88)
-            CaptionText(caption: caption, scale: max(0.70, size * 0.76))
+            CaptionText(caption: caption, scale: size, highlight: word)
+            CaptionText(caption: caption, scale: size * 0.88, highlight: word)
+            CaptionText(caption: caption, scale: max(0.70, size * 0.76), highlight: word)
             ScrollView {
-                CaptionText(caption: caption, scale: max(0.70, size * 0.76))
+                CaptionText(caption: caption, scale: max(0.70, size * 0.76), highlight: word)
             }.id(caption.id)
         }
         .padding(.horizontal, 23).padding(.vertical, 9)
@@ -237,6 +260,15 @@ func tool(_ icon: String, _ hint: String, _ active: Bool = false,
 struct CaptionText: View {
     let caption: Caption
     let scale: Double
+    var highlight: CaptionWord? = nil
+
+    private func emphasized(_ text: String, _ span: NSRange?) -> Text {
+        guard let span, let range = Range(span, in: text) else { return Text(verbatim: text) }
+        return Text(verbatim: String(text[..<range.lowerBound]))
+            + Text(verbatim: String(text[range])).foregroundColor(mint).underline()
+            + Text(verbatim: String(text[range.upperBound...]))
+    }
+
     @AppStorage("english") private var showEnglish = true
     @AppStorage("hanzi") private var showChinese = true
     @AppStorage("pinyin") private var showPinyin = true
@@ -244,11 +276,11 @@ struct CaptionText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11 * scale) {
             if showPinyin {
-                Text(caption.pinyin).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
+                emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
                     .foregroundStyle(amber).lineSpacing(3)
             }
             if showChinese {
-                Text(caption.chinese).font(.system(size: 29 * scale, weight: .medium))
+                emphasized(caption.chinese, highlight?.characterRange).font(.system(size: 29 * scale, weight: .medium))
                     .tracking(1.2).foregroundStyle(.white).lineSpacing(3)
             }
             if showEnglish {

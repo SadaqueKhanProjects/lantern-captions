@@ -477,6 +477,62 @@ class RenderingTests(unittest.TestCase):
                          ("早上好！李先生到了。", None))
         self.assertEqual(translator.translate_batch.call_args.args[0], [["Mr. Li is here."]])
 
+    def test_unfinished_translation_keeps_a_single_ellipsis(self):
+        for end in ("，", "、", "...", "。。。"):
+            translator = Mock()
+            translator.translate_batch.return_value = [
+                SimpleNamespace(hypotheses=[["后来" + end]], scores=[-0.3])]
+            self.assertEqual(translate("Later,", Mock(), translator), ("后来……", None))
+        self.assertEqual(join_tokens(["价格是", "20.5", "元", "."]), "价格是20.5元。")
+
+    def test_retry_changes_only_model_punctuation_and_preserves_batch_order(self):
+        def result(text):
+            return SimpleNamespace(hypotheses=[[text]], scores=[-0.8])
+
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = lambda text, out_type: [text]
+        translator = Mock()
+        translator.translate_batch.side_effect = [
+            [result("他亦修习。"), result("走吧。"), result("奉请。")],
+            [result("他也在练习。"), result("请进。")],
+        ]
+        zh, gloss = translate("He practises too. Okay. Let's go. Please come in.", tokenizer, translator)
+        self.assertEqual(zh, "他也在练习。好的。走吧。请进。")
+        self.assertIsNone(gloss)
+        self.assertEqual([c.args[0] for c in translator.translate_batch.call_args_list], [
+            [["He practises too."], ["Let's go."], ["Please come in."]],
+            [["He practises too"], ["Please come in"]],
+        ])
+
+    def test_keep_first_translation_when_retry_is_unsafe_or_unavailable(self):
+        first = [SimpleNamespace(hypotheses=[["奉请。"]], scores=[-0.6])]
+        for sentence, previous, options, calls in [
+            ("Please come in.", "", {"refine": False}, 1),
+            ("Please come in.", "", {"can_retry": lambda: False}, 1),
+            ("Please come in.", "This is a temple.", {}, 1),
+            ("We are reading a sutra.", "", {}, 1),
+            ("The monks came in.", "", {}, 1),
+            ("Please do not come in.", "", {}, 1),
+            ("Please take 2 boxes.", "", {}, 1),
+            ("Can we enter?", "", {}, 1),
+            ("Please come in.", "", {}, 2),
+        ]:
+            with self.subTest(sentence=sentence, options=options):
+                translator = Mock()
+                translator.translate_batch.side_effect = [first, RuntimeError("unavailable")]
+                self.assertEqual(translate(sentence, Mock(), translator, previous, **options),
+                                 ("奉请。", None))
+                self.assertEqual(translator.translate_batch.call_count, calls)
+
+    def test_ordinary_words_and_damaged_retries_keep_original_reading(self):
+        for first, count in [("改善根本问题。", 1), ("奉请。", 2)]:
+            translator = Mock()
+            translator.translate_batch.side_effect = [
+                [SimpleNamespace(hypotheses=[[s]], scores=[-0.6])] for s in [first, "<unk>改变"]
+            ]
+            self.assertEqual(translate("Make a change.", Mock(), translator), (first, None))
+            self.assertEqual(translator.translate_batch.call_count, count)
+
     def test_model_prefers_close_conversational_wording(self):
         t = Mock()
         t.translate_batch.return_value = [

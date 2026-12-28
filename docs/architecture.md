@@ -38,6 +38,8 @@ flowchart TD
 
 [worker.py](../engine/worker.py) starts a reader thread. [audio_frames.py](../engine/audio_frames.py) reads four 32 ms frames per full block, keeps voice detector history and cuts at pauses or a quiet boundary in long speech. The reader queues at most two waiting phrases. Live overload can evict old phrases. An index gap invalidates conversational context. A busy decoder can combine two adjacent phrases without waiting for more audio.
 
+After about three seconds of continuous speech the segmenter can use a 96 ms gap instead of waiting for the full 4.35 s window. All three frames must be classified as non-speech and each must be at least 20 dB below the preceding half-second of audio. It keeps one quiet frame for the next phrase. Short turns and noisy gaps retain the usual pause rules.
+
 An idle pipe flushes buffered audio after 320 ms and leaves the process running. Closing stdin signals Stop. The reader drains remaining work and the decoder stops rejecting stale phrases. The optional refinement budget and the finishing flag have different meanings. Stop still uses the dedicated English and Mandarin paths.
 
 The live thresholds in [worker.py](../engine/worker.py) serve different purposes. `REFINE_LAG` budgets optional work. When a caption takes at least 1.4 seconds, the next continuous phrase can start optional work only during its first 700 ms after speech ends. Normal timing resumes after an on-time result or a break in context. `MAX_LAG` tests phrase age **before** inference. A long inference can still produce a larger `lagMs`. `context_gap` expires the English prompt after two seconds. Korean and Mandarin keep only a language hint for up to three seconds. Neither survives a dropped, stale or rejected phrase.
@@ -57,6 +59,8 @@ The worker reserves stdout for one JSON object per line. Python emits `ready`, `
 The two Whisper models use the same audio preprocessing settings. English recognition can reuse the current phrase's log-Mel features from detection. Each model still pads its own input and runs its own encoder during normal playback. If the settings differ, both compute their own features. The features stay local to that caption and never enter the export.
 
 Mandarin speech goes directly to the study line after script normalisation. The original reading remains in `sourceText`. For English and Korean, [rendering.py](../engine/rendering.py) tries [conversation.py](../engine/conversation.py) before batching remaining sentences for translation. All routes generate pinyin from the final Chinese. The Swift dictionary must agree with pinyin contraction rules such as 哪儿.
+
+A standalone reply can use an exact conversational reading. A trailing comma becomes an ellipsis on an unfinished Mandarin translation. For a narrow set of unexpected liturgical expressions the worker can retry the English input without its last full stop. It checks the live budget again before the second batch and preserves the original transcript. Related religious context, digits and common negatives disable that retry.
 
 When a language test fails, use [test_worker.py](../engine/tests/test_worker.py) for queue timing, detector decisions, recognition candidates and output. Use [test_conversation.py](../engine/tests/test_conversation.py) for idioms and context. For a full check with packaged models run [scripts/test-korean](../scripts/test-korean).
 

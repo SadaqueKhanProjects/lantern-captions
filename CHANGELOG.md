@@ -2,6 +2,12 @@
 
 [Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.11.3 (build 15)
+
+- Start recognition sooner when a long turn reaches a distinct quiet break. Keep the existing timing for short replies and noisy pauses.
+- Give common acknowledgements and brief answers to offers more natural Mandarin readings. Mark trailing thoughts with an ellipsis.
+- Retry an unexpected ceremonial translation once when there is time. Keep the original transcript and respect the existing local processing and retention settings.
+
 ## 1.11.2 (build 14)
 
 - Use the recent language as a hint for brief, ambiguous Korean and Mandarin replies, including after a short pause between speakers. Clear language changes still take effect immediately.

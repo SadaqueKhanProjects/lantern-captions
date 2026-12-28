@@ -446,7 +446,8 @@ class Models:
         literal = None
         if language != "zh":
             chinese, literal = translate(english, self.tokenizer, self.translator,
-                                         previous.text if previous else "", refine=can_refine())
+                                         previous.text if previous else "", refine=can_refine(),
+                                         can_retry=can_refine)
             if not chinese:
                 self.speech.previous = None
                 return None

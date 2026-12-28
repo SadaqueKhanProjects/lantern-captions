@@ -41,6 +41,7 @@ def join_tokens(tokens):
     text = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", text)
     text = re.sub(r" +([,.?!:;，。！？：；、])", r"\1", text)
     if re.search("[一-鿿]", text):
+        text = re.sub(r"\.{3,}|。{3,}", "……", text)
         text = re.sub(r"\.(?![0-9])", "。", text)
         text = re.sub(r",(?![0-9])", "，", text)
         text = text.translate(str.maketrans("?!", "？！"))
@@ -62,6 +63,10 @@ def spoken_rendering(sentence, result):
 
     choices = [(join_tokens(tokens), score) for tokens, score in zip(result.hypotheses, result.scores)]
     text = max(choices, key=rank)[0].replace("<unk>", "…")
+    # A cut in the middle of a turn can end with a comma. Adding a
+    # full stop after it makes an incomplete thought look finished.
+    if text.endswith(("，", "、", "；", "：")):
+        return text[:-1] + "……"
     if text and text[-1] not in "。！？.!?…」”":
         text += {"?": "？", "!": "！"}.get(sentence[-1], "。")
     return text
@@ -89,12 +94,36 @@ def model_input(sentence):
     return text
 
 
-def translate(english, tokenizer, translator, previous="", *, refine=True):
-    # Keep titles like "Mr. Li" together. Translate each sentence once, batching
-    # only sentences that still need the model, in the original speech order.
+# The offline model occasionally gives ordinary conversation a liturgical
+# reading. Do not penalise a speaker actually discussing these subjects.
+_LITURGICAL = re.compile(r"奉请|世尊|金刚经|最上善根|亦修习|修行修习")
+_RELIGIOUS_CONTEXT = re.compile(
+    r"\b(?:buddh\w*|religio\w*|pray\w*|monks?|temples?|sutras?|scriptures?|meditat\w*|dharma|rituals?|worship\w*)\b",
+    re.I,
+)
+
+
+def _retry_candidate(sentence, text):
+    # Skip retries for explicit digits and common English negatives.
+    return (_LITURGICAL.search(text) and re.search(r"\w\.$", sentence)
+            and not re.search(r"\d|n['’]t\b|\b(?:no|never|not|none|without)\b", sentence, re.I))
+
+
+def _translate_batch(sentences, tokenizer, translator, width):
+    inputs = [tokenizer.encode(model_input(sentence), out_type=str) for sentence in sentences]
+    return translator.translate_batch(
+        inputs, beam_size=width, num_hypotheses=width, return_scores=True,
+        max_decoding_length=96, no_repeat_ngram_size=5,
+    )
+
+
+def translate(english, tokenizer, translator, previous="", *, refine=True, can_retry=lambda: True):
+    # Keep titles like "Mr. Li" together. Batch only sentences that need
+    # the model, preserving spoken order alongside known replies.
     sentences = re.split(r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])""", english)
     readings = []
     remaining = []
+    context = previous + " " + english
     for sentence in sentences:
         reading = interpret(sentence, previous)
         if reading is None and ", " in sentence:
@@ -107,19 +136,33 @@ def translate(english, tokenizer, translator, previous="", *, refine=True):
                 reading = left[0] + right[0], left[1] + " " + right[1]
         readings.append(reading)
         if reading is None:
-            remaining.append(tokenizer.encode(model_input(sentence), out_type=str))
+            remaining.append(sentence)
         previous = sentence
 
     if not remaining:
         return "".join(zh for zh, _ in readings), " ".join(gloss for _, gloss in readings)
 
     width = 3 if refine else 2
-    results = iter(translator.translate_batch(
-        remaining, beam_size=width, num_hypotheses=width, return_scores=True,
-        max_decoding_length=96, no_repeat_ngram_size=5,
-    ))
+    results = iter(_translate_batch(remaining, tokenizer, translator, width))
     parts = [reading[0] if reading else spoken_rendering(sentence, next(results))
              for sentence, reading in zip(sentences, readings)]
+
+    # One optional retry for the whole caption. Removing a final full stop
+    # changes the model tokenisation without guessing new words. Keep the
+    # original English, and never launch another pass after falling behind.
+    retry = [i for i, part in enumerate(parts) if readings[i] is None
+             and _retry_candidate(sentences[i], part)]
+    if retry and refine and not _RELIGIOUS_CONTEXT.search(context) and can_retry():
+        try:
+            alternatives = _translate_batch([sentences[i][:-1] for i in retry], tokenizer, translator, width)
+            for i, result in zip(retry, alternatives):
+                replacement = spoken_rendering(sentences[i], result)
+                if (re.search("[一-鿿]{2}", replacement) and "…" not in replacement
+                        and not _LITURGICAL.search(replacement)):
+                    parts[i] = replacement
+        except (RuntimeError, ValueError):
+            pass  # Retain the first translation if optional refinement fails.
+
     # A partial explanation can teach the wrong meaning for a whole caption.
     # Swift derives a word-order gloss from the full Mandarin line in this case.
     return "".join(parts), None

@@ -22,6 +22,16 @@ class ConversationTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertEqual(interpret(phrase), (zh, en))
 
+    def test_replies_do_not_take_over_questions_or_sarcasm(self):
+        self.assertEqual(interpret("Yeah, totally!"), ("没错！", "That's right!"))
+        self.assertEqual(interpret("Oh, oh."), ("哦。", "Oh."))
+        self.assertEqual(interpret("Yeah.", "Would you like some tea?"), ("好啊。", "Yes, please."))
+        self.assertEqual(interpret("Okay..."), ("好……", "Okay…"))
+        self.assertEqual(interpret("Mm-hmm."), ("嗯。", "Mm-hmm."))
+        for text in ("Yeah?", "All right?", "Oh dear.", "Yes, but not now.", "Yeah, right."):
+            self.assertIsNone(interpret(text))
+        self.assertEqual(interpret("Yeah, right.", "I can fly.")[0], "我才不信呢。")
+
     def test_address_register_and_tone(self):
         self.assertEqual(interpret("  TOM, could you please   lend me a hand? "),
                          ("汤姆，能麻烦你帮我一下吗？", "Tom, could I trouble you to help me for a moment?"))

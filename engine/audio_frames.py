@@ -25,6 +25,8 @@ class Segmenter:
 
     MAX_FRAMES = 136  # 4.35 seconds
     FIRST_CUT = 94    # search for a soft boundary after 3 seconds
+    PAUSE_FRAMES = 3  # 96 ms of non-speech
+    LEVEL_FRAMES = 16  # compare with the preceding half-second
 
     def __init__(self):
         self.frames = deque()
@@ -46,6 +48,13 @@ class Segmenter:
         if self.trailing_silence >= (10 if n < 44 else 7):
             return self.cut(n - 3)
 
+        # On sustained speech the full search window can hold a clear
+        # pause for over a second. Accept a short, deep gap once there
+        # is enough context. Leave the last quiet frame as a lead-in.
+        if (self.FIRST_CUT + self.PAUSE_FRAMES - 1 <= n < self.MAX_FRAMES
+                and self.trailing_silence == self.PAUSE_FRAMES and self._deep_pause()):
+            return self.cut(n - 1)
+
         if n >= self.MAX_FRAMES:
             # Score only the two frames straddling each possible cut. Include
             # the frame before FIRST_CUT and prefer the earliest equal minimum.
@@ -55,9 +64,19 @@ class Segmenter:
             return self.cut(start + split)
         return None
 
+    def _deep_pause(self):
+        """All three quiet frames must be 20 dB below the preceding mean power."""
+        # Compare relative power so the decision is independent of volume.
+        # Only pay for these dot products after the voice detector sees a gap.
+        split = len(self.frames) - self.PAUSE_FRAMES
+        recent = islice(self.frames, split - self.LEVEL_FRAMES, split)
+        pause = islice(self.frames, split, None)
+        level = sum(np.dot(x, x) for x, _, _ in recent) / self.LEVEL_FRAMES
+        return max(np.dot(x, x) for x, _, _ in pause) < 0.01 * level
+
     def cut(self, count):
         block = [self.frames.popleft() for _ in range(count)]
-        # A pause cut keeps three quiet frames. A forced cut can keep speech.
+        # Pause cuts keep one or three quiet frames. A forced cut can keep speech.
         self.trailing_silence = min(self.trailing_silence, len(self.frames))
         voiced = [t for _, speech, t in block if speech]
         if len(voiced) < 5:

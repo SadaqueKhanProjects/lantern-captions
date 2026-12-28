@@ -51,6 +51,12 @@ MAX_LAG = 2.5
 CONTEXT_GAP = 2.0
 
 
+def context_gap(language):
+    # Korean and Mandarin carry only a language hint across a speaker's
+    # pause. Keep the shorter lifetime for English words and prompts.
+    return 3.0 if language in ("ko", "zh") else CONTEXT_GAP
+
+
 def emit(event, **fields):
     print(json.dumps(dict(type=event, **fields), ensure_ascii=False), file=events, flush=True)
 
@@ -205,11 +211,22 @@ def input_language(scores, previous, seconds):
     english = probability("en")
     winner = max(("ko", "zh"), key=probability)
     strongest = probability(winner)
-    # A word ending split off by the segmenter can narrowly favour the
-    # other language. Keep the preceding language only for a weak near-tie.
-    if (previous in ("ko", "zh") and seconds < 0.75 and english < 0.55
-            and 0.12 <= strongest < 0.5 and strongest <= 1.5 * probability(previous)):
-        return previous
+    # A clipped word can favour the other script. Keep a very short
+    # near-tie, or a sub-second reply with support for both languages and
+    # very little English. A clear switch must still win immediately.
+    if previous in ("ko", "zh"):
+        prior = probability(previous)
+        if (seconds < 0.75 and english < 0.55
+                and 0.12 <= strongest < 0.5 and strongest <= 1.5 * prior):
+            return previous
+        if (seconds < 1 and english < 0.1 and prior >= 0.12
+                and strongest < 0.65 and strongest <= 2.5 * prior):
+            return previous
+        # A quiet continuation can miss the normal detection threshold
+        # despite the preceding language still leading all three scores.
+        if (seconds < 1.6 and previous == winner and 0.02 <= strongest < 0.12
+                and strongest > 2 * english):
+            return previous
     if strongest >= 0.5 or (strongest >= 0.12 and strongest > 2 * english):
         return winner
     if previous in ("ko", "zh") and seconds < 1.25 and english < 0.55 and probability(previous) >= 0.02:
@@ -523,7 +540,8 @@ def run(models, fd):
             return (index == last and not eof.is_set() and pending.empty()
                     and monotonic() - phrase.ended < REFINE_LAG)
 
-        continuous = not dropped and previous_end is not None and phrase.started - previous_end < CONTEXT_GAP
+        continuous = (not dropped and previous_end is not None
+                      and phrase.started - previous_end < context_gap(models.language))
         caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine,
                                  finishing=eof.is_set)
         previous_end = phrase.ended if caption else None

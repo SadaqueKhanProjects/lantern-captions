@@ -61,11 +61,13 @@ def transcribe(worker, models, raw):
 
     models.language = models.speech.previous = None
     last_end = None
+    # Older bundles used the same pause threshold for every language.
+    context_gap = getattr(worker, "context_gap", lambda _: worker.CONTEXT_GAP)
     # Disable the runtime-specific overload fallback in both builds. Measure
     # actual device timing separately using the unmodified streaming worker.
     with patch.object(models.korean.decoder, "decode", record), patch.object(worker, "monotonic", lambda: 0.0):
         for phrase in worker.phrases(blocks(raw, worker), models.vad):
-            continuous = last_end is not None and phrase.started - last_end < worker.CONTEXT_GAP
+            continuous = last_end is not None and phrase.started - last_end < context_gap(models.language)
             caption = models.caption(phrase.samples, continuous=continuous, can_refine=lambda: True)
             if caption:
                 captions.append(caption)

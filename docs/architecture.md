@@ -40,19 +40,21 @@ flowchart TD
 
 An idle pipe flushes buffered audio after 320 ms and leaves the process running. Closing stdin signals Stop. The reader drains remaining work and the decoder stops rejecting stale phrases. The optional refinement budget and the finishing flag have different meanings. Stop still uses the dedicated English and Mandarin paths.
 
-The live thresholds in [worker.py](../engine/worker.py) serve different purposes. `REFINE_LAG` budgets optional work. `MAX_LAG` tests phrase age **before** inference. A long inference can still produce a larger `lagMs`. `CONTEXT_GAP` limits reuse of the last clear line when the next phrase arrives.
+The live thresholds in [worker.py](../engine/worker.py) serve different purposes. `REFINE_LAG` budgets optional work. `MAX_LAG` tests phrase age **before** inference. A long inference can still produce a larger `lagMs`. `context_gap` expires the English prompt after two seconds. Korean and Mandarin keep only a language hint for up to three seconds. Neither survives a dropped, stale or rejected phrase.
 
 The worker reserves stdout for one JSON object per line. Python emits `ready`, `caption`, `warning` and `error`. Swift emits `.finished` locally after the queued writes drain, the last JSON line completes and the process exits successfully. Keep diagnostics off stdout. [ReviewBuffer](../Sources/ReviewBuffer.swift) maps specific warning strings to export categories. Change the producer and consumer together.
 
 ## From speech to study text
 
-[Models.detect and Models.caption](../engine/worker.py) choose a route for **each phrase**. A previous language may help with a short ambiguous reply. A close Korean/Mandarin decision can reuse the same features in a longer window if the time budget allows.
+[Models.detect and Models.caption](../engine/worker.py) choose a route for **each phrase**. When the last language still has enough support, it can break a tie on a short reply. A clear switch takes effect immediately. A close Korean/Mandarin decision can reuse the same features in a longer window if the time budget allows.
 
 | Spoken language | Normal route | When behind |
 | --- | --- | --- |
 | English | Whisper base.en → English → conversational Mandarin | Reuse multilingual features and avoid seeding the next prompt. |
 | Korean | Multilingual Whisper → OPUS-MT English → conversational Mandarin | Reduce the search width. |
 | Mandarin | X-ASR → Simplified Chinese → English gloss | Reuse multilingual Whisper to recognise the Chinese. |
+
+The two Whisper models use the same audio preprocessing settings. English recognition can reuse the current phrase's log-Mel features from detection. Each model still pads its own input and runs its own encoder during normal playback. If the settings differ, both compute their own features. The features stay local to that caption and never enter the export.
 
 Mandarin speech goes directly to the study line after script normalisation. The original reading remains in `sourceText`. For English and Korean, [rendering.py](../engine/rendering.py) tries [conversation.py](../engine/conversation.py) before batching remaining sentences for translation. All routes generate pinyin from the final Chinese. The Swift dictionary must agree with pinyin contraction rules such as 哪儿.
 

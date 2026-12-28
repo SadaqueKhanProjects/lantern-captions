@@ -12,7 +12,7 @@ from engine.audio_frames import BATCH, FRAME, RATE, Phrase, Segmenter, lift_quie
 from engine.rendering import join_tokens, model_input, to_pinyin, translate
 from engine.worker import (
     KoreanSpeech, MandarinSpeech, Models, Reading, SpeechDecoder, close_alternatives,
-    feed, input_language, live_phrases, run,
+    context_gap, feed, input_language, live_phrases, run,
 )
 
 
@@ -273,6 +273,25 @@ class MandarinTests(unittest.TestCase):
         self.assertEqual(detect(0.03, 0.10, 0.13, "ko", 0.48), "ko")
         self.assertEqual(detect(0.03, 0.13, 0.10, "zh", 0.48), "zh")
         self.assertEqual(detect(0.03, 0.10, 0.81, "ko", 0.48), "zh")
+
+    def test_brief_cross_script_disagreement_preserves_supported_context(self):
+        for prior, other in [("ko", "zh"), ("zh", "ko")]:
+            with self.subTest(prior=prior):
+                scores = {f"<|{prior}|>": 0.22, f"<|{other}|>": 0.51, "<|en|>": 0.02}
+                self.assertEqual(input_language(scores, prior, 0.9), prior)
+                self.assertEqual(input_language(scores, None, 0.9), other)
+                self.assertEqual(input_language(scores, prior, 1.3), other)
+                scores[f"<|{prior}|>"] = 0.14
+                self.assertEqual(input_language(scores, prior, 0.9), other)
+
+    def test_quiet_continuation_requires_more_evidence_than_english(self):
+        scores = {"<|en|>": 0.01, "<|zh|>": 0.04, "<|ko|>": 0.02}
+        self.assertEqual(input_language(scores, "zh", 1.4), "zh")
+        self.assertEqual(input_language(scores, "ko", 1.4), "en")
+        self.assertEqual(input_language(scores, "zh", 2.0), "en")
+        self.assertEqual(input_language(scores, None, 1.4), "en")
+        scores["<|en|>"] = 0.12
+        self.assertEqual(input_language(scores, "zh", 1.4), "en")
 
     def test_recheck_competing_languages_only_with_time_and_a_clear_result(self):
         del self.model.detect
@@ -745,6 +764,12 @@ class StreamTests(unittest.TestCase):
         self.assertIsNone(pending.get(timeout=1))
         thread.join(1)
         self.assertFalse(thread.is_alive())
+
+    def test_only_language_hints_bridge_a_longer_speaker_pause(self):
+        for language in ("ko", "zh"):
+            self.assertEqual(context_gap(language), 3)
+        for language in ("en", None):
+            self.assertEqual(context_gap(language), 2)
 
     def test_context_resets_on_first_survivor_gap_stale_and_empty(self):
         models = Mock()

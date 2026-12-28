@@ -22,6 +22,7 @@ struct CaptionView: View {
     @AppStorage("pinyin") private var showPinyin = true
     @AppStorage("opacity") private var opacity = 0.97
     @State private var settings = false
+    @State private var showProblem = false
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
 
@@ -58,9 +59,15 @@ struct CaptionView: View {
                                revealed: $revealed, preview: example, delete: session.delete)
                     .id(line.id)
                 if let issue = session.issue {
-                    Text(issue).font(.callout).foregroundStyle(amber)
-                        .lineLimit(2).padding(.horizontal, 18).help(issue)
-                    if session.needsAccess { accessButton }
+                    HStack {
+                        Text(issue).font(.callout).foregroundStyle(amber).lineLimit(2)
+                        Button("Details") { showProblem = true }
+                            .popover(isPresented: $showProblem) {
+                                problem(issue).frame(width: 345, height: 260).padding(.vertical, 16)
+                            }
+                    }
+                    .padding(.horizontal, 18)
+                    .onDisappear { showProblem = false }
                 }
             } else if let issue = session.issue {
                 problem(issue)
@@ -116,11 +123,22 @@ struct CaptionView: View {
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 44)
     }
 
-    private var accessButton: some View {
-        Button("Open System Settings") {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                NSWorkspace.shared.open(url)
+    private var accessHelp: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
             }
+            .controlSize(.small)
+            Text("Already enabled?").font(.headline)
+            Text("Find this copy of Lantern, save any review and quit with ⌘Q. In Settings, remove only Lantern with − and add the same app with +. Turn it on, then reopen Lantern and start listening.")
+                .font(.callout).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -128,7 +146,7 @@ struct CaptionView: View {
         VStack(spacing: 12) {
             if session.phase == .loading || session.phase == .requesting {
                 ProgressView().controlSize(.small)
-                Text(session.phase == .loading ? "Preparing captions…" : "Allow system audio access to begin.")
+                Text(session.phase == .loading ? "Preparing captions…" : "Connecting to Mac audio…")
             } else {
                 Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(amber)
                 if session.active {
@@ -150,10 +168,11 @@ struct CaptionView: View {
     private func problem(_ message: String) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Label(session.needsAccess ? "Allow Mac audio" : "Listening stopped",
+                Label(session.needsAccess ? "Check Mac audio access" : "Listening stopped",
                       systemImage: "exclamationmark.circle").font(.headline).foregroundStyle(amber)
                 Text(message).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true)
-                if session.needsAccess { accessButton }
+                    .textSelection(.enabled)
+                if session.needsAccess { accessHelp }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 23)
         }
     }

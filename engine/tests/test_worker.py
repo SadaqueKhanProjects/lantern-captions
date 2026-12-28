@@ -666,6 +666,35 @@ class StreamTests(unittest.TestCase):
         output.append(detector.finish())
         self.assertEqual(sum(p.samples.size for p in output), 136 * FRAME)
 
+    def test_long_turn_closes_at_a_deep_pause_without_losing_audio(self):
+        for scale in (0.01, 0.8):
+            with self.subTest(scale=scale):
+                detector = Segmenter()
+                frames = []
+                output = []
+                for i in range(120):
+                    talking = not 100 <= i < 103
+                    sample = np.full(FRAME, scale if talking else 0.05 * scale)
+                    frames.append(sample)
+                    if phrase := detector.push(sample, float(talking), i):
+                        self.assertEqual(i, 102)
+                        self.assertEqual(phrase.ended, 99)
+                        output.append(phrase.samples)
+                self.assertEqual(len(output), 1)
+                tail = detector.finish()
+                self.assertEqual(tail.ended, 119)
+                np.testing.assert_array_equal(np.concatenate(output + [tail.samples]),
+                                              np.concatenate(frames))
+
+    def test_short_or_noisy_pause_needs_more_context(self):
+        for start, levels in [(60, [0, 0, 0]), (100, [0, 0.2, 0]), (100, [0, 0])]:
+            detector = Segmenter()
+            for i in range(start):
+                self.assertIsNone(detector.push(np.ones(FRAME), 1, i))
+            for i, value in enumerate(levels, start):
+                self.assertIsNone(detector.push(np.full(FRAME, value), 0, i))
+            self.assertIsNone(detector.push(np.ones(FRAME), 1, start + len(levels)))
+
     def test_longer_phrase_survives_a_six_frame_hesitation(self):
         detector = Segmenter()
         for i in range(60):

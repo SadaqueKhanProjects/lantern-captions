@@ -2,6 +2,12 @@
 
 [Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.11.4 (build 16)
+
+- Show recording permission instructions only when macOS denies the capture request. Other connection failures show their error details.
+- Use **Show in Finder** to locate this copy of Lantern if recording is already enabled. Choose **Details** if a previous caption is visible.
+- Allow another attempt after a stalled audio connection. A failed start keeps the previous review available until its usual expiry or quit.
+
 ## 1.11.3 (build 15)
 
 - Start recognition sooner when a long turn reaches a distinct quiet break. Keep the existing timing for short replies and noisy pauses.

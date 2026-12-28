@@ -225,8 +225,20 @@ def _normalize(phrase):
     return " ".join(phrase.replace("’", "'").casefold().split()).rstrip(".!?…").strip()
 
 
+# An isolated pronoun followed by an ellipsis is unfinished. Giving it to
+# the sentence model can turn a hesitation into several invented clauses.
+_TRAILING_OFF = {
+    "i": "我", "you": "你", "he": "他", "she": "她", "we": "我们",
+    "they": "他们", "it": "它", "um": "嗯", "uh": "呃",
+}
+
+
 def interpret(english: str, previous: str = "") -> tuple[str, str] | None:
     """Return Mandarin and its English reading, or defer the entire sentence."""
+    fragment = re.fullmatch(r"([a-z]+)\s*(?:\.{3}|…+)", english.strip(), re.I)
+    if fragment and (word := _TRAILING_OFF.get(fragment[1].casefold())):
+        return word + "……", fragment[1].capitalize() + "…"
+
     text = _normalize(english)
     question = "?" in english.rstrip()[-3:]
     context = _normalize(previous)

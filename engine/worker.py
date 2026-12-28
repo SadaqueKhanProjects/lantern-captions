@@ -72,6 +72,7 @@ class RecognitionTrace:
     scores: dict = field(default_factory=dict)
     readings: list = field(default_factory=list)
     transducer_text: str | None = None
+    features: np.ndarray | None = field(default=None, repr=False, compare=False)
 
     def fields(self, language, english, recognizer):
         first = self.readings[0].text if self.readings else None
@@ -156,16 +157,17 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def encode_english(self, audio):
+    def encode_english(self, audio, features=None):
         # Shorter padding encouraged repeated English sentences in MP4
         # tests. Keep the same input even when reducing the beam under load.
-        features = speech_features(self.whisper, audio)
+        if features is None:
+            features = speech_features(self.whisper, audio)
         return self.whisper.encode(pad_features(features, 1200))
 
     def recognize(self, audio, continuous, can_refine, *, trace=None):
         previous = self.previous if continuous else None
         self.previous = None
-        encoded = self.encode_english(audio)
+        encoded = self.encode_english(audio, trace.features if trace is not None else None)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if trace is not None:
@@ -369,6 +371,10 @@ class Models:
                 language, encoded, scores = other, full, checked
         if trace is not None:
             trace.scores = scores
+            # base.en and base share an 80-band log-Mel front end. Only
+            # reuse the unpadded features for this phrase, never the encoder.
+            if language == "en" and whisper.feat_kwargs == self.speech.whisper.feat_kwargs:
+                trace.features = features
         return language, encoded
 
     def warm_up(self):

@@ -48,6 +48,34 @@ class BilingualTests(unittest.TestCase):
                 model.speech.recognize.assert_not_called()
                 self.assertIsNone(model.speech.previous)
 
+    def test_english_shares_only_compatible_features_for_the_current_phrase(self):
+        model = fake_models()
+        del model.detect
+        detector = model.multilingual = Mock()
+        detector.feat_kwargs = {}
+        detector.model.detect_language.return_value = [[("<|en|>", 0.99)]]
+        decoder = model.speech = SpeechDecoder.__new__(SpeechDecoder)
+        decoder.previous = None
+        decoder.decode = Mock(return_value=[Reading("Thank you very much.", -0.1)])
+        english = decoder.whisper = Mock()
+        for compatible in (True, False):
+            with self.subTest(compatible=compatible):
+                english.feat_kwargs = {} if compatible else {"feature_size": 128}
+                detector.feature_extractor.return_value = np.ones((80, 100), dtype=np.float32)
+                english.feature_extractor.return_value = np.zeros((128, 100), dtype=np.float32)
+                line = model.caption(np.zeros(RATE), continuous=False, can_refine=lambda: True)
+                self.assertEqual(line["recognizer"], "base.en")
+                self.assertNotIn("features", line)
+                detector.feature_extractor.assert_called_once()
+                self.assertEqual(detector.encode.call_args.args[0].shape, (80, 800))
+                window = english.encode.call_args.args[0]
+                self.assertEqual(window.shape, (80 if compatible else 128, 1200))
+                np.testing.assert_array_equal(window[:, :100], int(compatible))
+                self.assertEqual(english.feature_extractor.called, not compatible)
+                decoder.decode.assert_called_with(english.encode.return_value, 3)
+                detector.reset_mock()
+                english.reset_mock()
+
     def test_no_caption_or_context_from_invalid_fast_readings(self):
         for readings in [[], [Reading("영어 hi", -0.1)], [Reading("中文 hi", -0.1)], [Reading("...", -0.1)]]:
             model = fake_models()

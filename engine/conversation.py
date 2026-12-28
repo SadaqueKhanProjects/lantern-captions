@@ -44,6 +44,15 @@ _LINES = (
     ("forget it|never mind|nevermind", "算了吧。", "Let's drop it."),
     ("fair enough", "有道理。", "That makes sense."),
 
+    # Short turns. Match a whole reply so "yeah, right" and longer
+    # sentences still get their own context and tone checks.
+    ("yeah|yep|yes", "嗯。", "Yes."),
+    ("yeah, totally|yeah totally|yeah, exactly|yes, exactly", "没错。", "That's right."),
+    ("uh-huh|mm-hmm|mhm", "嗯。", "Mm-hmm."),
+    ("oh|oh oh|oh, oh", "哦。", "Oh."),
+    ("oh, okay|oh okay|oh, i see|oh i see", "哦，明白了。", "Oh, I understand."),
+    ("okay|ok|all right|alright", "好的。", "Okay."),
+
     # Requests, permission and decisions
     ("give me a hand|give me a hand here|lend me a hand", "帮我一下吧。", "Please give me a little help."),
     ("i could use a hand|i could use some help", "我需要帮忙。", "I need some help."),
@@ -195,6 +204,8 @@ def _reading(text, previous, question):
         return f"你能{action}吗？", f"Can you help {person}{ending}?"
 
     if not question:
+        if text in ("yeah", "yep", "yes") and _OFFER.fullmatch(previous):
+            return "好啊。", "Yes, please."
         if text in ("i'm good", "i'm fine", "i'm good, thanks", "i'm good, thank you"):
             if _OFFER.fullmatch(previous):
                 return "不用了，谢谢。", "No, thank you."
@@ -230,6 +241,7 @@ def _normalize(phrase):
 _TRAILING_OFF = {
     "i": "我", "you": "你", "he": "他", "she": "她", "we": "我们",
     "they": "他们", "it": "它", "um": "嗯", "uh": "呃",
+    "oh": "哦", "okay": "好", "ok": "好", "yeah": "嗯",
 }
 
 

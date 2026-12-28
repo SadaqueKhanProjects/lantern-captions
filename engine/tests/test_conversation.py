@@ -4,6 +4,14 @@ from engine.conversation import _LINES, interpret
 
 
 class ConversationTests(unittest.TestCase):
+    def test_unfinished_pronouns_and_hesitations_stay_unfinished(self):
+        self.assertEqual(interpret("  he... "), ("他……", "He…"))
+        self.assertEqual(interpret("I …"), ("我……", "I…"))
+        self.assertEqual(interpret("She……"), ("她……", "She…"))
+        self.assertEqual(interpret("Um..."), ("嗯……", "Um…"))
+        for phrase in ("He?", "You.", "They left...", "She... really?", "It's..."):
+            self.assertIsNone(interpret(phrase))
+
     def test_core_examples(self):
         for phrase, zh, en in (
             ("It’s a piece of cake.", "这太简单了！", "This is so easy!"),

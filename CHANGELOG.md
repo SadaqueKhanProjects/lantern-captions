@@ -2,6 +2,12 @@
 
 [Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.11.2 (build 14)
+
+- Use the recent language as a hint for brief, ambiguous Korean and Mandarin replies, including after a short pause between speakers. Clear language changes still take effect immediately.
+- Skip optional recognition work sooner when two captions in a row are running late. English recognition also skips duplicate audio preprocessing when the two models use matching settings.
+- Keep unfinished pronouns and hesitations short when a speaker trails off. Transcript retention is unchanged.
+
 ## 1.11.1 (build 13)
 
 - Choose **Lantern → About Lantern** to see the installed version and build. The app, ZIP and transcript exports now use the same three-part version as the release tag.

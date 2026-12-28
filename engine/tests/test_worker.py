@@ -12,7 +12,7 @@ from engine.audio_frames import BATCH, FRAME, RATE, Phrase, Segmenter, lift_quie
 from engine.rendering import join_tokens, model_input, to_pinyin, translate
 from engine.worker import (
     KoreanSpeech, MandarinSpeech, Models, Reading, SpeechDecoder, close_alternatives,
-    feed, input_language, live_phrases, run,
+    context_gap, feed, input_language, live_phrases, run,
 )
 
 
@@ -47,6 +47,34 @@ class BilingualTests(unittest.TestCase):
                 model.fast_english.decode.assert_called_once_with(encoded, 3)
                 model.speech.recognize.assert_not_called()
                 self.assertIsNone(model.speech.previous)
+
+    def test_english_shares_only_compatible_features_for_the_current_phrase(self):
+        model = fake_models()
+        del model.detect
+        detector = model.multilingual = Mock()
+        detector.feat_kwargs = {}
+        detector.model.detect_language.return_value = [[("<|en|>", 0.99)]]
+        decoder = model.speech = SpeechDecoder.__new__(SpeechDecoder)
+        decoder.previous = None
+        decoder.decode = Mock(return_value=[Reading("Thank you very much.", -0.1)])
+        english = decoder.whisper = Mock()
+        for compatible in (True, False):
+            with self.subTest(compatible=compatible):
+                english.feat_kwargs = {} if compatible else {"feature_size": 128}
+                detector.feature_extractor.return_value = np.ones((80, 100), dtype=np.float32)
+                english.feature_extractor.return_value = np.zeros((128, 100), dtype=np.float32)
+                line = model.caption(np.zeros(RATE), continuous=False, can_refine=lambda: True)
+                self.assertEqual(line["recognizer"], "base.en")
+                self.assertNotIn("features", line)
+                detector.feature_extractor.assert_called_once()
+                self.assertEqual(detector.encode.call_args.args[0].shape, (80, 800))
+                window = english.encode.call_args.args[0]
+                self.assertEqual(window.shape, (80 if compatible else 128, 1200))
+                np.testing.assert_array_equal(window[:, :100], int(compatible))
+                self.assertEqual(english.feature_extractor.called, not compatible)
+                decoder.decode.assert_called_with(english.encode.return_value, 3)
+                detector.reset_mock()
+                english.reset_mock()
 
     def test_no_caption_or_context_from_invalid_fast_readings(self):
         for readings in [[], [Reading("영어 hi", -0.1)], [Reading("中文 hi", -0.1)], [Reading("...", -0.1)]]:
@@ -245,6 +273,25 @@ class MandarinTests(unittest.TestCase):
         self.assertEqual(detect(0.03, 0.10, 0.13, "ko", 0.48), "ko")
         self.assertEqual(detect(0.03, 0.13, 0.10, "zh", 0.48), "zh")
         self.assertEqual(detect(0.03, 0.10, 0.81, "ko", 0.48), "zh")
+
+    def test_brief_cross_script_disagreement_preserves_supported_context(self):
+        for prior, other in [("ko", "zh"), ("zh", "ko")]:
+            with self.subTest(prior=prior):
+                scores = {f"<|{prior}|>": 0.22, f"<|{other}|>": 0.51, "<|en|>": 0.02}
+                self.assertEqual(input_language(scores, prior, 0.9), prior)
+                self.assertEqual(input_language(scores, None, 0.9), other)
+                self.assertEqual(input_language(scores, prior, 1.3), other)
+                scores[f"<|{prior}|>"] = 0.14
+                self.assertEqual(input_language(scores, prior, 0.9), other)
+
+    def test_quiet_continuation_requires_more_evidence_than_english(self):
+        scores = {"<|en|>": 0.01, "<|zh|>": 0.04, "<|ko|>": 0.02}
+        self.assertEqual(input_language(scores, "zh", 1.4), "zh")
+        self.assertEqual(input_language(scores, "ko", 1.4), "en")
+        self.assertEqual(input_language(scores, "zh", 2.0), "en")
+        self.assertEqual(input_language(scores, None, 1.4), "en")
+        scores["<|en|>"] = 0.12
+        self.assertEqual(input_language(scores, "zh", 1.4), "en")
 
     def test_recheck_competing_languages_only_with_time_and_a_clear_result(self):
         del self.model.detect
@@ -718,6 +765,12 @@ class StreamTests(unittest.TestCase):
         thread.join(1)
         self.assertFalse(thread.is_alive())
 
+    def test_only_language_hints_bridge_a_longer_speaker_pause(self):
+        for language in ("ko", "zh"):
+            self.assertEqual(context_gap(language), 3)
+        for language in ("en", None):
+            self.assertEqual(context_gap(language), 2)
+
     def test_context_resets_on_first_survivor_gap_stale_and_empty(self):
         models = Mock()
         models.caption.side_effect = [{"english": "Line"}] * 4 + [None, {"english": "End"}]
@@ -735,6 +788,31 @@ class StreamTests(unittest.TestCase):
         self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
+
+    def test_slow_caption_limits_only_optional_work_until_caught_up_or_reset(self):
+        models = Mock()
+        models.language = "zh"
+        attempts = []
+
+        def caption(audio, *, continuous, can_refine, finishing):
+            attempts.append(can_refine())
+            return {"english": "A reply"}
+
+        models.caption.side_effect = caption
+        # Each pair is the age at the refinement check and at completion.
+        # The fifth caption comes after a long pause, despite a late fourth.
+        times = [(1, 0.8, 1.7), (3, 0.9, 1.6), (5, 0.5, 0.6),
+                 (7, 0.9, 1.9), (13, 0.9, 1.1)]
+        stream = [(i, i, Phrase(np.zeros(RATE), end - 1, end), end + 0.4)
+                  for i, (end, _, _) in enumerate(times)]
+        clock = [end + delay for end, check, finish in times for delay in (check, finish)]
+        with patch("engine.worker.live_phrases", return_value=stream), \
+                patch("engine.worker.threading.Thread"), patch("engine.worker.emit") as emit, \
+                patch("engine.worker.monotonic", side_effect=clock):
+            run(models, 0)
+        self.assertEqual(attempts, [True, False, True, True, True])
+        self.assertEqual([c.kwargs["lagMs"] for c in emit.call_args_list[1:]],
+                         [1700, 1600, 600, 1900, 1100])
 
     def test_missing_neighbour_does_not_stop_a_live_stream(self):
         pending = Mock()

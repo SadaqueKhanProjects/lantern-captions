@@ -51,6 +51,12 @@ MAX_LAG = 2.5
 CONTEXT_GAP = 2.0
 
 
+def context_gap(language):
+    # Korean and Mandarin carry only a language hint across a speaker's
+    # pause. Keep the shorter lifetime for English words and prompts.
+    return 3.0 if language in ("ko", "zh") else CONTEXT_GAP
+
+
 def emit(event, **fields):
     print(json.dumps(dict(type=event, **fields), ensure_ascii=False), file=events, flush=True)
 
@@ -72,6 +78,7 @@ class RecognitionTrace:
     scores: dict = field(default_factory=dict)
     readings: list = field(default_factory=list)
     transducer_text: str | None = None
+    features: np.ndarray | None = field(default=None, repr=False, compare=False)
 
     def fields(self, language, english, recognizer):
         first = self.readings[0].text if self.readings else None
@@ -156,16 +163,17 @@ class SpeechDecoder:
                 readings.append(Reading(text, average, result.no_speech_prob < 0.5))
         return readings
 
-    def encode_english(self, audio):
+    def encode_english(self, audio, features=None):
         # Shorter padding encouraged repeated English sentences in MP4
         # tests. Keep the same input even when reducing the beam under load.
-        features = speech_features(self.whisper, audio)
+        if features is None:
+            features = speech_features(self.whisper, audio)
         return self.whisper.encode(pad_features(features, 1200))
 
     def recognize(self, audio, continuous, can_refine, *, trace=None):
         previous = self.previous if continuous else None
         self.previous = None
-        encoded = self.encode_english(audio)
+        encoded = self.encode_english(audio, trace.features if trace is not None else None)
         # Beam search improves the first reading even when a session has just begun.
         readings = self.decode(encoded, 3 if can_refine() else 1)
         if trace is not None:
@@ -203,11 +211,22 @@ def input_language(scores, previous, seconds):
     english = probability("en")
     winner = max(("ko", "zh"), key=probability)
     strongest = probability(winner)
-    # A word ending split off by the segmenter can narrowly favour the
-    # other language. Keep the preceding language only for a weak near-tie.
-    if (previous in ("ko", "zh") and seconds < 0.75 and english < 0.55
-            and 0.12 <= strongest < 0.5 and strongest <= 1.5 * probability(previous)):
-        return previous
+    # A clipped word can favour the other script. Keep a very short
+    # near-tie, or a sub-second reply with support for both languages and
+    # very little English. A clear switch must still win immediately.
+    if previous in ("ko", "zh"):
+        prior = probability(previous)
+        if (seconds < 0.75 and english < 0.55
+                and 0.12 <= strongest < 0.5 and strongest <= 1.5 * prior):
+            return previous
+        if (seconds < 1 and english < 0.1 and prior >= 0.12
+                and strongest < 0.65 and strongest <= 2.5 * prior):
+            return previous
+        # A quiet continuation can miss the normal detection threshold
+        # despite the preceding language still leading all three scores.
+        if (seconds < 1.6 and previous == winner and 0.02 <= strongest < 0.12
+                and strongest > 2 * english):
+            return previous
     if strongest >= 0.5 or (strongest >= 0.12 and strongest > 2 * english):
         return winner
     if previous in ("ko", "zh") and seconds < 1.25 and english < 0.55 and probability(previous) >= 0.02:
@@ -369,6 +388,10 @@ class Models:
                 language, encoded, scores = other, full, checked
         if trace is not None:
             trace.scores = scores
+            # base.en and base share an 80-band log-Mel front end. Only
+            # reuse the unpadded features for this phrase, never the encoder.
+            if language == "en" and whisper.feat_kwargs == self.speech.whisper.feat_kwargs:
+                trace.features = features
         return language, encoded
 
     def warm_up(self):
@@ -500,6 +523,7 @@ def run(models, fd):
     last_warning = -float("inf")
     expected = 0
     previous_end = None
+    previous_lag = 0.0
     for index, last, phrase, now in live_phrases(pending, eof):
         dropped = index != expected
         expected = last + 1
@@ -511,18 +535,25 @@ def run(models, fd):
             previous_end = None
             continue
 
+        continuous = (not dropped and previous_end is not None
+                      and phrase.started - previous_end < context_gap(models.language))
+        # If the last line ran late, leave more time for the next decode.
+        # Only cut optional work when this phrase is also starting to lag.
+        # A timely result or a break in dialogue restores the normal budget.
+        budget = REFINE_LAG / 2 if continuous and previous_lag >= REFINE_LAG else REFINE_LAG
+
         def can_refine():
             # Stop disables optional retries. The separate finishing flag
             # preserves the dedicated English and Mandarin decoders on drain.
             return (index == last and not eof.is_set() and pending.empty()
-                    and monotonic() - phrase.ended < REFINE_LAG)
+                    and monotonic() - phrase.ended < budget)
 
-        continuous = not dropped and previous_end is not None and phrase.started - previous_end < CONTEXT_GAP
         caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine,
                                  finishing=eof.is_set)
         previous_end = phrase.ended if caption else None
         if caption:
-            emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000),
+            previous_lag = monotonic() - phrase.ended
+            emit("caption", **caption, lagMs=round(previous_lag * 1000),
                  mergedPhrases=last - index + 1,
                  speechDurationMs=round(max(0, phrase.ended - phrase.started) * 1000))
 

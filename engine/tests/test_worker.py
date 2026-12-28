@@ -789,6 +789,31 @@ class StreamTests(unittest.TestCase):
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
 
+    def test_slow_caption_limits_only_optional_work_until_caught_up_or_reset(self):
+        models = Mock()
+        models.language = "zh"
+        attempts = []
+
+        def caption(audio, *, continuous, can_refine, finishing):
+            attempts.append(can_refine())
+            return {"english": "A reply"}
+
+        models.caption.side_effect = caption
+        # Each pair is the age at the refinement check and at completion.
+        # The fifth caption comes after a long pause, despite a late fourth.
+        times = [(1, 0.8, 1.7), (3, 0.9, 1.6), (5, 0.5, 0.6),
+                 (7, 0.9, 1.9), (13, 0.9, 1.1)]
+        stream = [(i, i, Phrase(np.zeros(RATE), end - 1, end), end + 0.4)
+                  for i, (end, _, _) in enumerate(times)]
+        clock = [end + delay for end, check, finish in times for delay in (check, finish)]
+        with patch("engine.worker.live_phrases", return_value=stream), \
+                patch("engine.worker.threading.Thread"), patch("engine.worker.emit") as emit, \
+                patch("engine.worker.monotonic", side_effect=clock):
+            run(models, 0)
+        self.assertEqual(attempts, [True, False, True, True, True])
+        self.assertEqual([c.kwargs["lagMs"] for c in emit.call_args_list[1:]],
+                         [1700, 1600, 600, 1900, 1100])
+
     def test_missing_neighbour_does_not_stop_a_live_stream(self):
         pending = Mock()
         first = Phrase(np.ones(RATE), 0, 1)

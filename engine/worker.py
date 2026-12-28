@@ -523,6 +523,7 @@ def run(models, fd):
     last_warning = -float("inf")
     expected = 0
     previous_end = None
+    previous_lag = 0.0
     for index, last, phrase, now in live_phrases(pending, eof):
         dropped = index != expected
         expected = last + 1
@@ -534,19 +535,25 @@ def run(models, fd):
             previous_end = None
             continue
 
+        continuous = (not dropped and previous_end is not None
+                      and phrase.started - previous_end < context_gap(models.language))
+        # If the last line ran late, leave more time for the next decode.
+        # Only cut optional work when this phrase is also starting to lag.
+        # A timely result or a break in dialogue restores the normal budget.
+        budget = REFINE_LAG / 2 if continuous and previous_lag >= REFINE_LAG else REFINE_LAG
+
         def can_refine():
             # Stop disables optional retries. The separate finishing flag
             # preserves the dedicated English and Mandarin decoders on drain.
             return (index == last and not eof.is_set() and pending.empty()
-                    and monotonic() - phrase.ended < REFINE_LAG)
+                    and monotonic() - phrase.ended < budget)
 
-        continuous = (not dropped and previous_end is not None
-                      and phrase.started - previous_end < context_gap(models.language))
         caption = models.caption(phrase.samples, continuous=continuous, can_refine=can_refine,
                                  finishing=eof.is_set)
         previous_end = phrase.ended if caption else None
         if caption:
-            emit("caption", **caption, lagMs=round((monotonic() - phrase.ended) * 1000),
+            previous_lag = monotonic() - phrase.ended
+            emit("caption", **caption, lagMs=round(previous_lag * 1000),
                  mergedPhrases=last - index + 1,
                  speechDurationMs=round(max(0, phrase.ended - phrase.started) * 1000))
 

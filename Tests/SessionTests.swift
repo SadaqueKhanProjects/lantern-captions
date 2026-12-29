@@ -192,6 +192,112 @@ enum SessionTests {
         print("Mac audio timeout and retry passed")
     }
 
+    static func checkLiveRewind(store: TranscriptStore) async throws {
+        var engine: TestEngine!
+        let source = TestSource()
+        let session = Session(store: store, makeEngine: { handler in
+            engine = TestEngine(handler)
+            return engine
+        }, makeSource: { source })
+        session.toggle()
+        try await wait { session.phase == .live }
+        session.previousCaption()
+        session.nextCaption()
+        precondition(session.followingLive && session.captionCount == 0 && session.captionPosition == 0)
+
+        // A word click can pause display before the next caption exists.
+        // Identical phrases still represent two different choices.
+        let one = line(1), repeated = line(1), three = line(3)
+        engine.emit(.caption(one))
+        try await wait { session.current?.id == one.id }
+        session.holdCaption(repeated.id)
+        precondition(session.followingLive)
+        session.holdCaption(one.id)
+        precondition(!session.followingLive && !session.canGoBack && !session.canGoForward)
+        session.backToLive()
+        precondition(session.followingLive)
+        session.holdCaption(one.id)
+        source.send?(Data())
+        engine.emit(.caption(repeated))
+        engine.emit(.caption(three))
+        try await wait { session.newerCount == 2 }
+        precondition(engine.packets == 1 && session.current?.id == one.id && session.captionPosition == 1)
+        precondition(session.review.entries.map { $0.line.id } == [three.id])
+        session.nextCaption()
+        precondition(session.current?.id == repeated.id && session.canGoBack && session.canGoForward)
+        session.previousCaption()
+        session.previousCaption()
+        precondition(session.current?.id == one.id)
+        session.delete(three.id)
+        session.delete(one.id)
+        precondition(session.current?.id == repeated.id && session.review.entries.last?.line.id == three.id)
+        session.nextCaption()
+        precondition(session.current?.id == three.id && session.followingLive)
+
+        // One held line may outlive the 30 most recent sentences, but the
+        // backlog stays bounded even when the reader doesn't finish studying.
+        session.holdCaption(three.id)
+        for i in 4...70 { engine.emit(.caption(line(i))) }
+        try await wait { session.review.entries.last?.line.caption.english == "Thanks #70" }
+        precondition(session.current?.id == three.id && session.newerCount == 30 && !session.canGoBack)
+        session.nextCaption()
+        precondition(session.current?.english == "Thanks #41" && session.captionCount == 30)
+        session.backToLive()
+        precondition(session.current?.english == "Thanks #70" && session.newerCount == 0)
+        session.previousCaption()
+        engine.final = line(71)
+        session.stop()
+        try await wait { !session.active }
+        precondition(session.current?.id == engine.final?.id && session.followingLive)
+        precondition(!session.canGoBack && session.captionCount == 1)
+        precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [engine.final!.id])
+        print("Live rewind, word hold, bounded arrivals and final-caption retention passed")
+    }
+
+    static func checkRetainedNavigation(store: TranscriptStore) async throws {
+        var engine: TestEngine!
+        let source = TestSource()
+        let session = Session(store: store, makeEngine: { handler in
+            engine = TestEngine(handler)
+            return engine
+        }, makeSource: { source })
+        session.keepTranscript = true
+        session.toggle()
+        try await wait { session.phase == .live }
+        let first = line(1), second = line(2, lagMs: 0), third = line(3, lagMs: 5000)
+        engine.emit(.caption(first))
+        try await wait { session.current?.id == first.id }
+        session.holdCaption(first.id)
+        engine.emit(.caption(second))
+        engine.emit(.caption(third))
+        try await wait { session.captionCount == 3 }
+        // Timestamp clamping follows the incoming stream, never the older selection.
+        let entries = session.review.entries
+        precondition(entries[2].line.timestamp == entries[1].line.timestamp)
+        session.toggleFlag(first.id)
+        precondition(session.currentFlagged)
+        session.nextCaption()
+        session.toggleFlag(first.id)
+        precondition(!session.currentFlagged && session.review.entries[0].flagged)
+        engine.final = line(4)
+        session.stop()
+        try await wait { !session.active }
+        precondition(session.current?.id == second.id && session.newerCount == 2)
+        session.delete(second.id)
+        precondition(session.current?.id == third.id && session.captionCount == 3)
+        precondition(session.reviewSnapshot()?.entries.map(\.number) == [1, 3, 4])
+        session.previousCaption()
+        precondition(session.currentFlagged && session.current?.id == first.id)
+        try await checkUnsuccessfulStarts(session, source: source) { engine }
+        precondition(session.current?.id == first.id && session.newerCount == 2)
+        session.toggle()
+        try await wait { session.phase == .live }
+        precondition(session.followingLive && session.captionCount == 0 && session.current == nil)
+        session.stop()
+        try await wait { !session.active }
+        print("Retained sentence navigation, selected flags, deletion and restart passed")
+    }
+
     static func main() async throws {
         let name = "LanternTests-" + UUID().uuidString
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
@@ -202,6 +308,8 @@ enum SessionTests {
         checkDeadlines()
         try await checkConnectionTimeout(store: store)
         try await checkInFlow(store: store)
+        try await checkLiveRewind(store: store)
+        try await checkRetainedNavigation(store: store)
         var engine: TestEngine!
         let source = TestSource()
         let session = Session(store: store, makeEngine: { handler in
@@ -307,7 +415,7 @@ enum SessionTests {
         precondition(summary["flaggedLines"] as? [Int] == [2, 3] && !session.exporting)
         try await checkUnsuccessfulStarts(session, source: source) { engine }
         session.delete(review.entries.last!.line.id)
-        precondition(session.line == nil && session.current == nil)
+        precondition(session.line?.id == spoken.id && session.currentFlagged)
         precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [spoken.id])
         session.clearHistory()
         precondition(session.reviewSnapshot() == nil && session.review.alerts.isEmpty)
@@ -319,18 +427,19 @@ enum SessionTests {
         precondition(remaining == bytes)
         precondition(!FileManager.default.fileExists(atPath: store.directory.path))
 
-        try await checkExpiry(store: store)
+        try await checkExpiry(store: store, keepTranscript: false)
+        try await checkExpiry(store: store, keepTranscript: true)
         try checkLegacyCaption(store: store)
         print("Latest-only retention, opt-in review, flags, warnings, restarts, timestamps, final caption, deletion and expiry passed")
     }
 
-    static func checkExpiry(store: TranscriptStore) async throws {
+    static func checkExpiry(store: TranscriptStore, keepTranscript: Bool) async throws {
         var engine: TestEngine!
         let session = Session(store: store, lifetime: 0.8, makeEngine: { handler in
             engine = TestEngine(handler)
             return engine
         }, makeSource: { TestSource() })
-        session.keepTranscript = true
+        session.keepTranscript = keepTranscript
         session.toggle()
         try await wait { session.phase == .live }
         engine.emit(.caption(line(1)))
@@ -338,10 +447,12 @@ enum SessionTests {
         try await Task.sleep(for: .milliseconds(400))
         engine.emit(.caption(line(2)))
         try await wait { session.current?.english == "Thanks #2" }
-        precondition(session.review.entries.count == 2 && session.reviewSnapshot() == nil)
-        // Expire the earlier review entry independently of the visible caption.
-        try await wait { session.review.entries.count == 1 }
-        precondition(session.active && session.current?.english == "Thanks #2")
+        precondition(session.review.entries.count == (keepTranscript ? 2 : 1) && session.reviewSnapshot() == nil)
+        session.previousCaption()
+        precondition(session.current?.english == "Thanks #1" && !session.followingLive)
+        // Holding a line cannot keep it alive after its expiry deadline.
+        try await wait { session.captionCount == 1 }
+        precondition(session.active && session.current?.english == "Thanks #2" && session.followingLive)
         session.stop()
         try await wait { !session.active }
         precondition(session.reviewSnapshot()?.entries.map(\.number) == [2])

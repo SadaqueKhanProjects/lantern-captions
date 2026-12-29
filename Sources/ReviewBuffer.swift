@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text for one listening session. Normal listening retains just the visible line.
+/// Exportable text for one session. Temporary live rewind is owned by Session.
 /// The monotonic origin is independent of time-zone or clock changes during a show.
 struct ReviewBuffer {
     struct Entry {
@@ -47,13 +47,13 @@ struct ReviewBuffer {
     }
 
     mutating func toggleFlag(_ id: UUID) {
-        guard entries.last?.line.id == id else { return }
-        entries[entries.count - 1].flagged.toggle()
+        guard let index = entries.lastIndex(where: { $0.line.id == id }) else { return }
+        entries[index].flagged.toggle()
     }
 
     mutating func remove(_ id: UUID) {
-        guard entries.last?.line.id == id else { return }
-        entries.removeLast()
+        guard let index = entries.lastIndex(where: { $0.line.id == id }) else { return }
+        entries.remove(at: index)
         removed += 1
     }
 

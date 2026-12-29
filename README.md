@@ -35,8 +35,9 @@ After replacing a locally signed app, the switch may refer to an earlier copy. I
 1. Open **Lantern.app** and drag the title bar beside the video. **Preview** shows one example with capture off. It disappears when you start listening.
 2. For an optional [agent review](#export-a-transcript-for-agent-review), tick **Keep transcript for review** first. Click **Start listening**. On the first run, macOS may ask for recording access. Allow Lantern in **System Settings → Privacy & Security → Screen & System Audio Recording**. If prompted, quit and reopen Lantern, then start again.
 3. Wait for **Listening** and play English, Korean or Mandarin dialogue. The waveform turns green when Lantern hears sound. Turn off other audio sources if their speech appears in your captions.
-4. Click **Stop** to finish a session. Lantern stops capturing audio and keeps the last caption and its dictionary open for review.
-5. Click **New session** to start over. Once Lantern reaches **Listening**, the last caption clears even before the first new sentence. If you cancel during setup or the connection fails, the last caption stays available.
+4. Click a word in **Natural** or use the arrows to [review a sentence](#current-caption-and-expiry) while listening continues. Choose **Back to live** to catch up.
+5. Click **Stop** to finish a session. By default Lantern keeps just the last caption and its dictionary open for review.
+6. Click **New session** to start over. Once Lantern reaches **Listening**, the previous review clears even before the first new sentence. If you cancel during setup or the connection fails, the review stays available.
 
 <img src="docs/check-in.png" width="338" alt="Still watching? Countdown with Stop now and Keep listening buttons">
 
@@ -74,7 +75,7 @@ Every mode uses the same conversational Mandarin. Choose a mode at the top of th
 | Mode | What you see |
 | --- | --- |
 | **Learning** (default) | Pinyin, characters, the English line, a study note and the dictionary. |
-| **Natural** | A compact caption with pinyin, characters and English. You can open the dictionary separately. |
+| **Natural** | Pinyin above each Mandarin word, the English sentence and an inline meaning for the highlighted word. The dictionary sidebar is optional. |
 | **Immersion** | Pinyin and characters. Click **Show English** to check one line. The next line starts hidden. |
 
 <img src="docs/immersion.png" width="652" alt="Immersion with a Show English button under the current sentence">
@@ -85,6 +86,12 @@ Lantern has full English explanations for a selection of common expressions. For
 
 ## Understand each word
 
+<img src="docs/natural.png" width="422" alt="Natural mode showing 迟到, chí dào, to be late. The second sentence is held and a third has arrived.">
+
+In **Natural**, the highlight moves in Mandarin order as soon as a completed phrase appears. Lantern estimates the pace from the phrase duration and the number of syllables. Exact word timings are unavailable and translations can reorder words. A newer caption can interrupt the highlight. For manual study, turn off **Follow words** under **Reading settings**. Hiding English also hides the inline meaning.
+
+Click a word or its pinyin to hold that caption and definition. Try **迟到** in the example above. The counter shows **2 of 3** because a newer caption has arrived while the reader is studying “to be late”.
+
 The left-hand **Dictionary** follows the current sentence. Read from top to bottom in Mandarin word order.
 
 | Chinese | Pinyin | English |
@@ -94,16 +101,18 @@ The left-hand **Dictionary** follows the current sentence. Read from top to bott
 | 迟到 | chí dào | to be late |
 | 了 | le | marks a change of situation |
 
-Click a word to highlight its characters and pinyin in the sentence. An arrow indicates additional meanings. Click again to clear the highlight. Scroll the sidebar for longer captions. Use the sidebar icon to hide or restore the dictionary.
+Click a sidebar word to hold the sentence and highlight its characters and pinyin. An arrow indicates additional meanings. Click again to clear the selection. Use **Back to live** to resume following dialogue. Scroll the sidebar for longer captions. Use the sidebar icon to hide or restore the dictionary.
 
 The dictionary groups Chinese characters into words and includes simple explanations for grammar particles. A word may have several English meanings. The matching uses the displayed pronunciation and the English line as clues, so a definition can be wrong for the scene. Unrecognised compounds may be split into smaller words. Names and slang can be missing.
 
 ## Current caption and expiry
 
-The window shows one caption at a time, including its dictionary, learning notes and any revealed English. By default, each caption replaces the previous one in memory. If the current caption is longer than the panel, you can scroll through that caption.
+Use **‹** and **›** in any mode to move between sentences. While you review, audio processing continues and the counter shows how many newer captions are available. Choose **Back to live** or advance to the newest sentence to resume following. With the panel focused, use **⌥←**, **⌥→** and **⌥↓** for previous, next and latest. Scroll within a long sentence to see the rest.
+
+By default, the last 30 captions are available in memory while listening. A held sentence stays visible even if it falls outside that window. If more than 30 arrive while you read, moving forward skips the ones that have dropped out. Choose **Keep transcript for review** before starting to navigate the full session, including after Stop.
 
 - Click the trash icon to remove it immediately. You can also right-click the caption to copy or remove it.
-- **Stop** keeps the last caption until you start listening again, quit or the caption reaches 24 hours old, whichever comes first. Closing the window quits Lantern.
+- **Stop** releases the temporary window and keeps just the latest caption unless you opted into a full transcript. Each retained line clears on the next successful start, on quit or after 24 hours, whichever comes first. Closing the window quits Lantern.
 - Choosing **Keep listening** at the hourly check-in continues the same session without extending the caption’s expiry time.
 
 ## Export a transcript for agent review

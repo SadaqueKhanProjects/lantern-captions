@@ -20,6 +20,7 @@ struct CaptionView: View {
     @AppStorage("english") private var showEnglish = true
     @AppStorage("hanzi") private var showChinese = true
     @AppStorage("pinyin") private var showPinyin = true
+    @AppStorage("followWords") private var followWords = true
     @AppStorage("opacity") private var opacity = 0.97
     @State private var settings = false
     @State private var showProblem = false
@@ -34,8 +35,11 @@ struct CaptionView: View {
         let line = example ? previewLine : session.line
         let sidebar = preferencesStore.sidebar()
         let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue, english: showEnglish)
-        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar) { word, order in
-            panel(line, word: word, order: order)
+        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar,
+                         followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
+            GeometryReader { bounds in
+                panel(line, study: study, selection: selection, compact: bounds.size.height < 355)
+            }
         }
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
@@ -50,14 +54,20 @@ struct CaptionView: View {
         }
     }
 
-    private func panel(_ line: HistoryLine?, word: CaptionWord?, order: String?) -> some View {
+    private func panel(_ line: HistoryLine?, study: CaptionStudy?, selection: Binding<CaptionWord?>,
+                       compact: Bool) -> some View {
         VStack(spacing: 0) {
-            header
+            header.frame(height: compact ? 34 : 44)
             ModeBar()
             if let line {
-                CurrentCaption(line: line, scale: size * 0.88, highlight: word, order: order,
-                               revealed: $revealed, preview: example, delete: session.delete)
+                CurrentCaption(line: line, scale: size * 0.88, study: study, selected: selection,
+                               revealed: $revealed, preview: example,
+                               tracking: followWords && session.followingLive && session.phase == .live,
+                               delete: session.delete)
                     .id(line.id)
+                if !example && (session.captionCount > 1 || session.phase == .live) {
+                    CaptionNavigationBar(session: session)
+                }
                 if let issue = session.issue {
                     HStack {
                         Text(issue).font(.callout).foregroundStyle(amber).lineLimit(2)
@@ -80,24 +90,45 @@ struct CaptionView: View {
             if !session.active || (session.review.wholeSession && session.phase == .live) {
                 TranscriptControls(session: session)
             }
-            footer
+            footer(compact: compact)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(session.exporting)
+    }
+
+    private var headerTitle: String {
+        if example { return "Preview" }
+        if preferencesStore.mode == .natural, showEnglish,
+           let source = session.line?.caption.englishTranslationSource {
+            return "From \(source)"
+        }
+        if exportable { return statusTitle }
+        if session.phase == .live && !session.followingLive { return "Reviewing" }
+        return "Current caption"
     }
 
     private var header: some View {
         HStack(spacing: 3) {
-            Label(example ? "Preview" : exportable ? statusTitle : "Current caption", systemImage: "captions.bubble")
+            Label(headerTitle, systemImage: "captions.bubble")
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
                 .lineLimit(1).minimumScaleFactor(0.8)
+            if preferencesStore.mode == .natural, let line = session.line {
+                ViewThatFits(in: .horizontal) {
+                    Text(line.timestamp, format: .dateTime.hour().minute().second())
+                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(muted)
+                        .padding(.leading, 4)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .layoutPriority(-1)
+            }
             Spacer(minLength: 0)
             if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
             if let id = session.line?.id {
                 if exportable {
-                    let flagged = session.review.entries.last?.flagged == true
-                    tool(flagged ? "flag.fill" : "flag", flagged ? "Remove flag" : "Flag last line for review", flagged) {
+                    let flagged = session.currentFlagged
+                    tool(flagged ? "flag.fill" : "flag", flagged ? "Remove flag" : "Flag displayed line for review", flagged) {
                         session.toggleFlag(id)
                     }
                 }
@@ -120,7 +151,7 @@ struct CaptionView: View {
                 settings.toggle()
             }.popover(isPresented: $settings, arrowEdge: .bottom) { preferences }
         }
-        .padding(.leading, 18).padding(.trailing, 12).frame(height: 44)
+        .padding(.leading, 18).padding(.trailing, 12)
     }
 
     private var accessHelp: some View {
@@ -189,7 +220,7 @@ struct CaptionView: View {
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live {
             if session.review.wholeSession { return "Keeping transcript" }
-            return session.hasSound ? "Latest caption only" : "Waiting for audio"
+            return session.hasSound ? "Rewind up to \(Session.rewindLimit) captions" : "Waiting for audio"
         }
         return "Clears on quit or in 24h"
     }
@@ -200,7 +231,7 @@ struct CaptionView: View {
         return ("Start listening", "Listen to all Mac playback. No microphone or screen images.")
     }
 
-    private var footer: some View {
+    private func footer(compact: Bool) -> some View {
         HStack(spacing: 8) {
             if exportable {
                 ExportButton(session: session)
@@ -233,7 +264,7 @@ struct CaptionView: View {
             .disabled(session.phase == .finishing)
             .help(listeningAction.help)
         }
-        .padding(.horizontal, 19).frame(height: 65)
+        .padding(.horizontal, 19).frame(height: compact ? 45 : 65)
         .background(Color.black.opacity(0.10))
         .overlay(alignment: .top) { Divider() }
     }
@@ -253,6 +284,11 @@ struct CaptionView: View {
                 Toggle("Pinyin", isOn: $showPinyin).disabled(!showChinese && !showEnglish)
                 Toggle("Chinese characters", isOn: $showChinese).disabled(!showPinyin && !showEnglish)
                 Toggle("English", isOn: $showEnglish).disabled(!showChinese && !showPinyin)
+                if preferencesStore.mode == .natural {
+                    Toggle("Follow words", isOn: $followWords)
+                    Text("Highlight Mandarin words at the phrase’s estimated pace. Click a word to hold the sentence.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Divider()
             Text("Background opacity").font(.subheadline)
@@ -262,7 +298,7 @@ struct CaptionView: View {
             if session.migrationFailed {
                 Text("Some older transcript files couldn’t be cleared.").font(.caption).foregroundStyle(amber)
             }
-            Text("By default, only the latest caption stays in memory. Turn on review before listening to keep one session. Export after Stop, before the next session or quitting. Each caption expires after 24 hours.")
+            Text("Revisit the last \(Session.rewindLimit) captions while listening. Stop keeps only the latest unless you chose to keep the transcript. Export before restarting or quitting. Captions expire after 24 hours.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Every hour, confirm within 60 seconds to keep listening.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

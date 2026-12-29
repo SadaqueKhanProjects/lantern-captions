@@ -2,15 +2,27 @@ import SwiftUI
 
 let dictionaryWidth: CGFloat = 230
 
-/// Share one lookup between the sidebar and the word order note. The parent
-/// supplies nil when neither is visible, so there is no cross-caption cache.
+/// A single lookup serves both the word buttons and the sidebar. The binding
+/// belongs to one caption ID, including when two consecutive lines sound alike.
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
-    @ViewBuilder var content: (CaptionWord?, String?) -> Content
+    let followingLive: Bool
+    var hold: (UUID) -> Void
+    @ViewBuilder var content: (CaptionStudy?, Binding<CaptionWord?>) -> Content
     @State private var study: CaptionStudy?
-    @State private var selection: CaptionWord?
-    @State private var selectionID: UUID?
+    @State private var selection: (id: UUID, word: CaptionWord)?
+
+    private var selected: Binding<CaptionWord?> {
+        let id = caption?.id
+        return Binding {
+            selection?.id == id ? selection?.word : nil
+        } set: { word in
+            guard let id, let word else { selection = nil; return }
+            selection = (id, word)
+            hold(id)
+        }
+    }
 
     var body: some View {
         // A new caption can be drawn before SwiftUI cancels the previous task.
@@ -18,13 +30,13 @@ struct DictionaryLayout<Content: View>: View {
         HStack(spacing: 0) {
             if visible {
                 DictionaryView(hasCaption: caption != nil, study: current,
-                               visible: $visible, selected: $selection)
+                               visible: $visible, selected: selected)
                     .id(caption?.id)
                     .frame(width: dictionaryWidth)
                     .background(Color.black.opacity(0.18))
                     .overlay(alignment: .trailing) { Divider() }
             }
-            content(visible && selectionID == caption?.id ? selection : nil, current?.order)
+            content(current, selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task(id: caption?.id) {
@@ -33,11 +45,11 @@ struct DictionaryLayout<Content: View>: View {
             let result = await CaptionStudy(caption: caption)
             if !Task.isCancelled { study = result }
         }
-        .onChange(of: caption?.id, initial: true) { _, id in
-            selection = nil
-            selectionID = id
+        .onChange(of: caption?.id) { _, _ in selection = nil }
+        .onChange(of: followingLive) { _, live in
+            // Returning to the newest caption need not change the caption ID.
+            if live { selection = nil }
         }
-        .onChange(of: visible) { _, _ in selection = nil }
     }
 }
 

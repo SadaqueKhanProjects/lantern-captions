@@ -1,4 +1,4 @@
-name: Intel Mac
+name: Mac downloads
 on:
   pull_request:
     paths:
@@ -14,10 +14,22 @@ permissions:
 
 jobs:
   verify:
-    runs-on: macos-15-intel
+    # Keep the existing required Intel check name on branches that use it.
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+            check: verify
+          - arch: arm64
+            runner: macos-15
+            check: verify-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
-      LANTERN_ARCH: x86_64
+      LANTERN_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -32,26 +44,26 @@ jobs:
         run: |
           python3 -m unittest Tests.test_version -v
           python3 scripts/version.py check --base "$BASE_SHA"
-      - name: Build and extract the Intel download
+      - name: Build and extract the matching Mac download
         run: |
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = "$LANTERN_ARCH"
           python3 -m venv .venv
-          python3 scripts/build-intel
-          archive=$(python3 scripts/version.py archive)
+          python3 scripts/build-portable "$LANTERN_ARCH"
+          archive=$(python3 scripts/version.py archive --arch "$LANTERN_ARCH")
           (cd .build && shasum -a 256 -c "$archive.sha256")
-          ditto -x -k ".build/$archive" ".build/Intel Download"
-          codesign --verify --strict --deep ".build/Intel Download/Lantern.app"
-          python3 scripts/check-intel ".build/Intel Download/Lantern.app"
+          ditto -x -k ".build/$archive" ".build/Mac Download"
+          codesign --verify --strict --deep ".build/Mac Download/Lantern.app"
+          python3 scripts/check-portable "$LANTERN_ARCH" ".build/Mac Download/Lantern.app"
       - name: Check speech context and streaming safeguards
         run: |
-          resources=".build/Intel Download/Lantern.app/Contents/Resources"
+          resources=".build/Mac Download/Lantern.app/Contents/Resources"
           PYTHONPATH="$resources/packages" "$resources/runtime/bin/python3.11" -B -S -m unittest discover -s engine/tests -v
       - name: Check Mandarin lookups and caption history
         run: |
           python3 -m unittest Tests.test_dictionary -v
-          scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
+          scripts/test-dictionary ".build/Mac Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
           scripts/test-history
       - name: Stream synthetic speech through the extracted app
-        run: scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
+        run: scripts/test-playback ".build/Mac Download/Lantern.app/Contents/Resources"
       - name: Check English, Korean and Mandarin switching in the same session
-        run: scripts/test-korean ".build/Intel Download/Lantern.app/Contents/Resources"
+        run: scripts/test-korean ".build/Mac Download/Lantern.app/Contents/Resources"

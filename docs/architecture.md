@@ -31,7 +31,12 @@ flowchart TD
 | `live` | The successful connection clears the old review and consumes the one-session opt-in. | The [listening gate](../Sources/ListeningLimit.swift) checks its deadline on each callback, even if the main actor is busy. |
 | `finishing` | Stop closes the gate, stops capture and drains accepted writes. | Still accept the final caption. Finish the review only after completion or an explicit failure. |
 
-[CheckInPanel](../Sources/CheckInPanel.swift) presents the hourly prompt. Its response window lasts 60 seconds. Only a response for the current window can extend the deadline. The UI timer and audio gate share a continuous clock that advances during sleep.
+### Inactivity and check-ins
+
+- [PlaybackActivity](../Sources/PlaybackActivity.swift) scans mono PCM in 10 ms frames. The meter and worker can react to any audible packet. Extending the idle deadline takes 100 audible frames within three seconds, with gaps of at most one second. The rolling window stores timestamps only. Repeated isolated clicks cannot keep an earlier speech segment active forever.
+- [ListeningLimit](../Sources/ListeningLimit.swift) runs the inactivity clock alongside the hourly confirmation. After 30 seconds without sustained audio, show waiting. After five minutes, stop forwarding silence. The worker flushes pending speech on its existing idle pipe boundary and blocks until audio returns. Keep the first audible packet and a 400 ms tail for short replies.
+- [Session](../Sources/Session.swift) schedules the next visible change even when the player sends no callbacks. At ten quiet minutes or an hour since the last confirmation, whichever comes first, [CheckInPanel](../Sources/CheckInPanel.swift) displays a 60-second countdown. Sustained audio can cancel a silence prompt. Only **Keep listening** renews the hourly deadline.
+- The callback checks the earliest deadline under the same lock before observing new sound. The clock advances through sleep. Expired prompts cannot prolong capture. A missed check-in uses the existing `inactivity` stop reason and drains accepted audio as usual.
 
 ## Two pipes and two queues
 

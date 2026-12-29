@@ -6,13 +6,18 @@ Practise Mandarin while watching **English, Korean or Mandarin** videos. A float
 
 [Follow a caption through the code](docs/architecture.md) · [Contributor and agent checks](AGENTS.md) · [Review a transcript](docs/agent-review.md)
 
-## Download for Intel Macs
+## Download for Mac
 
-[Latest Intel download, release notes and SHA-256 checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [Version history](CHANGELOG.md)
+[Latest Mac downloads, release notes and SHA-256 checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [Version history](CHANGELOG.md)
 
-Under **Assets**, choose the file ending in **-Intel.zip**. From version 1.11.1, choose **Lantern → About Lantern** to check the installed version and build. Both appear in transcript exports so a reviewer can identify the app that produced a caption.
+Open **Apple menu → About This Mac** and choose the matching ZIP under **Assets**.
 
-The Intel ZIP includes Python, the offline models and the app. It targets macOS Sonoma 14 or later. You do not need Homebrew, Python, a virtual audio driver or a separate model download.
+| About This Mac | ZIP filename ending |
+| --- | --- |
+| Apple M-series chip | `-AppleSilicon.zip` |
+| Intel processor | `-Intel.zip` |
+
+Both downloads require macOS Sonoma 14 or later and include the app, Python, offline models and dictionary. You can check the installed version and build in **Lantern → About Lantern**.
 
 1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
@@ -39,11 +44,22 @@ After replacing a locally signed app, the switch may refer to an earlier copy. I
 5. Click **Stop** to finish a session. By default Lantern keeps just the last caption and its dictionary open for review.
 6. Click **New session** to start over. Once Lantern reaches **Listening**, the previous review clears even before the first new sentence. If you cancel during setup or the connection fails, the review stays available.
 
-<img src="docs/check-in.png" width="338" alt="Still watching? Countdown with Stop now and Keep listening buttons">
+### When the video pauses
 
-**Hourly check-in.** After an hour of listening, a floating prompt gives you 60 seconds to respond. Choose **Keep listening** to continue the same session for another hour, or **Stop now** to stop immediately. No answer stops capture automatically. The last caption stays available for review under the same limits as a manual stop.
+You can leave the current caption open and review earlier lines during a pause. Lantern measures audio from all Mac apps, so music or another video can keep the session active.
 
-The timer starts when listening begins, including silent playback. A separate window keeps the prompt visible even if the caption panel is minimised. It needs no notification permission. The audio cutoff also checks elapsed time after the Mac wakes from sleep.
+| Time without sustained audio | What happens |
+| --- | --- |
+| 30 seconds | The status changes to **Waiting for audio**. |
+| 5 minutes | **Standby** stops passing silence to the speech worker. A lightweight audio check remains active. |
+| 10 minutes | **Still watching?** appears with a 60-second countdown, even if the main window is minimised. |
+| 11 minutes | If playback stays quiet and you haven't responded, Lantern stops capturing audio and finishes the last caption. |
+
+<img src="docs/check-in.png" width="338" alt="Still watching? Idle check-in with a countdown, Stop now and Keep listening">
+
+Resume playback to wake Lantern automatically during standby or the silence countdown. The worker receives the first audible packet immediately. Brief alerts alone do not reset the timer. Roughly one second of audible sound within three seconds counts as sustained playback. Select **Keep listening** to restart both timers, or **Stop now** to finish immediately. After an automatic stop, start a new session to listen again. The usual review and expiry rules still apply.
+
+**Hourly check-in.** After one hour of listening, Lantern requires an explicit response within 60 seconds, even if audio is playing. The clocks include time spent asleep. Both prompts use a separate floating window and need no notification permission.
 
 | Control | Use |
 | --- | --- |

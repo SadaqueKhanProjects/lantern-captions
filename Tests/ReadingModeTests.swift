@@ -41,7 +41,7 @@ enum ReadingModeTests {
         for sidebar in [true, false] {
             for english in [true, false] {
                 precondition(ReadingMode.learning.needsDictionary(sidebar: sidebar, english: english) == (sidebar || english))
-                precondition(ReadingMode.natural.needsDictionary(sidebar: sidebar, english: english) == sidebar)
+                precondition(ReadingMode.natural.needsDictionary(sidebar: sidebar, english: english))
                 precondition(!ReadingMode.immersion.needsDictionary(sidebar: sidebar, english: english))
             }
         }

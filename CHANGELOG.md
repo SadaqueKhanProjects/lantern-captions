@@ -2,6 +2,12 @@
 
 [Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.12.0 (build 17)
+
+- Follow highlighted Mandarin words in **Natural** with pinyin above each word and an English definition below the sentence. The pace is estimated from each completed phrase. Turn off **Follow words** for manual study.
+- Click a word to hold the caption, step through sentences with the arrows and choose **Back to live** to catch up. Listening continues while you read.
+- Revisit the last 30 captions in memory while listening. Stop keeps only the latest by default. Choose **Keep transcript for review** before starting for longer review and export.
+
 ## 1.11.4 (build 16)
 
 - Show recording permission instructions only when macOS denies the capture request. Other connection failures show their error details.

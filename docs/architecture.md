@@ -14,7 +14,8 @@ flowchart TD
     Queue --> Decode["live_phrases → Models.caption"]
     Decode -->|JSON lines on stdout| Bridge
     Bridge -->|WorkerEvent| Session
-    Session --> Screen["CaptionView · latest line"]
+    Session --> Screen["CaptionView · live or held line"]
+    Screen -->|previous, next, latest| Session
     Screen --> Study["DictionaryLayout · word list and note"]
     Session --> Review["ReviewBuffer · retained text"]
     Review -->|explicit save after Stop| File["ReviewExport · local JSON"]
@@ -68,7 +69,9 @@ When a language test fails, use [test_worker.py](../engine/tests/test_worker.py)
 
 - [CaptionView](../Sources/CaptionView.swift) shows one line. [ReadingMode](../Sources/ReadingMode.swift) governs English visibility, reveal and clipboard behaviour. In Immersion a reveal belongs to one caption ID.
 - [DictionaryLayout](../Sources/DictionaryView.swift) owns the current lookup. [MandarinDictionary](../Sources/MandarinDictionary.swift) serialises tokenisation and SQLite access. [StudyGloss](../Sources/StudyGloss.swift) supplies context and word order. Ignore late results for replaced captions.
-- The default review replaces its previous entry. The opt-in review keeps text from one session in memory. Each line expires after 24 hours. Starting a new capture successfully or quitting clears retained text. [TranscriptStore](../Sources/TranscriptStore.swift) handles legacy migration.
+- [NaturalWords](../Sources/NaturalWords.swift) groups each pair by its matched ranges, including punctuation. If alignment fails, show the original text. [NaturalCaption](../Sources/NaturalCaption.swift) steps through known words by syllable count and phrase duration. This is a cancellable reading guide after recognition. It never blocks the worker or controls audio.
+- [CaptionNavigationBar](../Sources/CaptionNavigationBar.swift) moves the session cursor. A nil cursor follows incoming captions. Clicking a word holds its caption ID. Timestamp ordering always uses the newest arrival. Copy, delete and flag act on the visible line.
+- Default listening keeps the last 30 captions plus a held line in memory. Only the latest caption enters the default export buffer. Stop releases the temporary window after the final phrase drains. With whole-session review enabled, the cursor indexes the review directly. Each line expires after 24 hours. Starting a new capture successfully or quitting clears retained text. [TranscriptStore](../Sources/TranscriptStore.swift) handles legacy migration.
 - [ReviewExport](../Sources/ReviewExport.swift) computes word meanings when saving, even for hidden fields. The session rechecks expiry before writing. The user owns that file independently of session cleanup. See [review fields and privacy](agent-review.md).
 
 [SessionTests.swift](../Tests/SessionTests.swift) uses a fake source and worker to exercise phase changes and timeouts. [ReviewExportTests.swift](../Tests/ReviewExportTests.swift) checks the JSON contract and file handling. [MandarinDictionaryTests.swift](../Tests/MandarinDictionaryTests.swift) checks word ranges, readings, grammar and fallback behaviour against a built dictionary.

@@ -31,7 +31,6 @@ final class Session: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
-    @Published private(set) var line: HistoryLine?
     @Published private(set) var issue: String?
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
@@ -41,6 +40,11 @@ final class Session: ObservableObject {
     @Published var keepTranscript = false
     @Published private(set) var exporting = false
     private(set) var review = ReviewBuffer()
+    // Opted-in sessions navigate the review directly. Otherwise keep only a
+    // short viewing window, separate from the single line eligible for export.
+    static let rewindLimit = 30
+    private var recent: [HistoryLine] = []
+    private var heldIndex: Int?
     let migrationFailed: Bool
     private let lifetime: Duration
     private var expiryTask: Task<Void, Never>?
@@ -75,24 +79,90 @@ final class Session: ObservableObject {
         self.makeSource = makeSource
         let migrated = store.migrateLegacy(now: Date(), lifetime: lifetime)
         migrationFailed = migrated.failed
-        line = migrated.line
+        if let line = migrated.line { recent = [line] }
         expireHistory()
     }
 
     deinit { expiryTask?.cancel() }
 
+    // MARK: - Displayed caption
+
+    // A nil cursor follows incoming captions. A selected word can hold even
+    // the newest caption before another one arrives. Positions are 1-based.
+    var followingLive: Bool { heldIndex == nil }
+    var captionCount: Int { review.wholeSession ? review.entries.count : recent.count }
+    var captionPosition: Int { heldIndex.map { $0 + 1 } ?? captionCount }
+    var newerCount: Int { captionCount - captionPosition }
+    var canGoBack: Bool { captionPosition > 1 }
+    var canGoForward: Bool { newerCount > 0 }
+
+    var line: HistoryLine? {
+        let index = captionPosition - 1
+        guard index >= 0 else { return nil }
+        return review.wholeSession ? review.entries[index].line : recent[index]
+    }
+
+    var currentFlagged: Bool {
+        guard let line else { return false }
+        if review.wholeSession { return review.entries[captionPosition - 1].flagged }
+        return review.entries.last?.line.id == line.id && review.entries.last?.flagged == true
+    }
+
+    func holdCaption(_ id: UUID) {
+        guard phase == .live || phase == .finishing, followingLive, line?.id == id else { return }
+        select(captionPosition - 1)
+    }
+
+    func previousCaption() {
+        guard canGoBack else { return }
+        select(captionPosition - 2)
+    }
+
+    func nextCaption() {
+        guard canGoForward else { return }
+        select(newerCount == 1 ? nil : captionPosition)
+    }
+
+    func backToLive() {
+        guard !followingLive else { return }
+        select(nil)
+    }
+
+    private func select(_ index: Int?) {
+        objectWillChange.send()
+        heldIndex = index
+        trimRewind()
+    }
+
+    /// Preserve the sentence being read even if it falls outside the last 30.
+    /// Once the reader moves on, the extra sentence leaves memory immediately.
+    private func trimRewind() {
+        guard recent.count > Self.rewindLimit else { return }
+        if heldIndex == 0 {
+            if recent.count > Self.rewindLimit + 1 { recent.remove(at: 1) }
+        } else {
+            recent.removeFirst()
+            if let heldIndex { self.heldIndex = heldIndex - 1 }
+            scheduleExpiry()
+        }
+    }
+
     // MARK: - Retention and export
 
     func delete(_ id: UUID) {
         // The user may still have a menu open for a caption that was replaced.
-        guard line?.id == id else { return }
+        guard line?.id == id, !exporting else { return }
+        objectWillChange.send()
+        let index = captionPosition - 1
+        if !review.wholeSession { recent.remove(at: index) }
         review.remove(id)
-        line = nil
+        // The next sentence slides under the cursor. At the end, follow live.
+        heldIndex = index < captionCount - 1 ? index : nil
         scheduleExpiry()
     }
 
     func toggleFlag(_ id: UUID) {
-        guard id == line?.id, review.entries.last?.line.id == id else { return }
+        guard id == line?.id, !exporting else { return }
         objectWillChange.send()
         review.toggleFlag(id)
     }
@@ -119,15 +189,21 @@ final class Session: ObservableObject {
     }
 
     func clearHistory() {
+        objectWillChange.send()
         expiryTask?.cancel()
         expiryTask = nil
         review = ReviewBuffer()
-        line = nil
+        recent.removeAll()
+        heldIndex = nil
+    }
+
+    private var oldest: HistoryLine? {
+        review.wholeSession ? review.entries.first?.line : recent.first
     }
 
     private func scheduleExpiry() {
         expiryTask?.cancel()
-        guard let recorded = review.entries.first?.line.recorded ?? line?.recorded else {
+        guard let recorded = oldest?.recorded else {
             expiryTask = nil
             return
         }
@@ -140,11 +216,16 @@ final class Session: ObservableObject {
 
     func expireHistory() {
         let cutoff = ContinuousClock.now - lifetime
-        if let oldest = review.entries.first, oldest.line.recorded <= cutoff {
+        if let oldest, oldest.recorded <= cutoff {
             objectWillChange.send()
+            let before = captionCount
             review.expire(through: cutoff)
+            recent.removeFirst(recent.prefix { $0.recorded <= cutoff }.count)
+            if let heldIndex {
+                let removed = before - captionCount
+                self.heldIndex = heldIndex < removed ? nil : heldIndex - removed
+            }
         }
-        if let line, line.recorded <= cutoff { self.line = nil }
         scheduleExpiry()
     }
 
@@ -215,11 +296,16 @@ final class Session: ObservableObject {
         // Show when the phrase was spoken. Variable recognition latency
         // must not move a caption behind an earlier one or before capture.
         let spoken = Date().addingTimeInterval(-Double(max(0, caption.lagMs)) / 1000)
-        let timestamp = max(started, line?.timestamp ?? started, spoken)
+        let latest = review.wholeSession ? review.entries.last?.line : recent.last
+        let timestamp = max(started, latest?.timestamp ?? started, spoken)
         let incoming = HistoryLine(caption: caption, timestamp: timestamp)
+        objectWillChange.send()
         review.append(incoming)
-        line = incoming
-        if review.entries.count == 1 { scheduleExpiry() }
+        if !review.wholeSession {
+            recent.append(incoming)
+            trimRewind()
+        }
+        if captionCount == 1 { scheduleExpiry() }
     }
 
     private func showWarning(_ message: String) {
@@ -392,6 +478,12 @@ final class Session: ObservableObject {
             let normal: ReviewBuffer.End = phase == .live ? .workerEnded : .stopped
             let stop: ReviewBuffer.End = stoppedForInactivity ? .inactivity : normal
             review.finish(failure ?? (issue != nil ? .interrupted : stop))
+            if !review.wholeSession {
+                // Include any final drained line, then release temporary text.
+                heldIndex = nil
+                recent = review.entries.map(\.line)
+                scheduleExpiry()
+            }
         }
         endCheckIn()
         timeout?.cancel()

@@ -36,7 +36,7 @@ The Python unit tests import the checkout. The dictionary cache test can skip be
 
 - If the audio test fails, check whether synthesis generated usable audio, the worker sent `ready`, or captions missed their deadlines. Compare the same fixture on the base revision before changing queue thresholds or timeouts. Report intermittent misses.
 - When adding a Python runtime module, update [scripts/stage-engine](scripts/stage-engine). Both architectures use it. Swift builds include `Sources/*.swift`, but the test scripts compile explicit file lists. [Tests/evaluate_speech.py](Tests/evaluate_speech.py) and [Tests/video/score.py](Tests/video/score.py) depend on the names `BATCH`, `RATE`, `Models` and `phrases` exposed by `engine.worker`.
-- Process audio locally in memory. Preserve the hourly cutoff and drain accepted audio on Stop. Default to the latest line and honour the one-session review opt-in. When restarting, clear the old review only after a new capture succeeds. Treat exported strings as untrusted data.
+- Process audio locally in memory. Preserve the hourly cutoff and drain accepted audio on Stop. Keep temporary rewind separate from the default single-line export. Honour the one-session review opt-in. When restarting, clear the old review only after a new capture succeeds. Treat exported strings as untrusted data.
 - For protocol changes, update the Python emitter, Swift decoder, export tests and schema documentation together. For timing or language quality claims, state the input, hardware, mode and whether the test ran live or offline.
 
 ## Version a release

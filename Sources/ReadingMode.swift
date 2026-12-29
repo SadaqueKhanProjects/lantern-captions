@@ -20,7 +20,7 @@ enum ReadingMode: String, CaseIterable {
 
     var help: String {
         switch self {
-        case .natural: return "Read conversational Mandarin with the English transcript or translation."
+        case .natural: return "Follow Mandarin words and click one to hold its meaning while listening."
         case .learning: return "Study the meaning, word order and dictionary alongside the dialogue."
         case .immersion: return "Read only Mandarin and pinyin. Reveal one English line at a time."
         }
@@ -42,11 +42,12 @@ enum ReadingMode: String, CaseIterable {
         }
     }
 
-    /// Learning needs the word order note even when the sidebar is hidden.
+    /// Natural aligns words in the caption itself. Learning can show a word
+    /// order note even when the sidebar is hidden.
     func needsDictionary(sidebar: Bool, english: Bool) -> Bool {
         switch self {
         case .learning: return sidebar || english
-        case .natural: return sidebar
+        case .natural: return true
         case .immersion: return false
         }
     }

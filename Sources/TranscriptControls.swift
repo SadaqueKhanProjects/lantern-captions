@@ -14,7 +14,7 @@ struct TranscriptControls: View {
                     .monospacedDigit().foregroundStyle(mint)
                 Spacer(minLength: 0)
                 if let id = session.line?.id {
-                    let flagged = session.review.entries.last?.flagged == true
+                    let flagged = session.currentFlagged
                     Button {
                         session.toggleFlag(id)
                     } label: {

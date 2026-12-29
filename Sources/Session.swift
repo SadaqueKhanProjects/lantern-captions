@@ -10,7 +10,7 @@ protocol SpeechEngine: AnyObject {
 }
 
 @MainActor protocol PlaybackSource: AnyObject {
-    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (String) -> Void) async throws
+    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (Error) -> Void) async throws
     func stop() async
 }
 
@@ -51,6 +51,7 @@ final class Session: ObservableObject {
     private var capture: PlaybackSource?
     private var sessionID = UUID()
     private var warningTask: Task<Void, Never>?
+    private let connectionTimeout: Duration
     private var timeout: Task<Void, Never>?
     private var quiet: Task<Void, Never>?
     private var soundUntil = ContinuousClock.now
@@ -64,9 +65,11 @@ final class Session: ObservableObject {
 
     init(store: TranscriptStore = TranscriptStore(), lifetime: TimeInterval = 24 * 60 * 60,
          timing: ListeningLimit.Timing = .init(),
+         connectionTimeout: Duration = .seconds(60),
          makeEngine: @escaping (@escaping (WorkerEvent) -> Void) -> SpeechEngine = CaptionWorker.init,
          makeSource: @escaping () -> PlaybackSource = { SystemAudio() }) {
         self.timing = timing
+        self.connectionTimeout = connectionTimeout
         self.lifetime = .seconds(lifetime)
         self.makeEngine = makeEngine
         self.makeSource = makeSource
@@ -198,6 +201,12 @@ final class Session: ObservableObject {
         let source = makeSource()
         capture = source
         let id = sessionID
+        // The capture service can stall after the worker is ready.
+        timeout = Task {
+            try? await Task.sleep(for: connectionTimeout)
+            guard !Task.isCancelled, sessionID == id, phase == .requesting else { return }
+            fail("Mac audio didn’t connect in time. Finish any macOS prompts and try again.")
+        }
         Task { await listen(to: source, worker: worker, id: id) }
     }
 
@@ -246,17 +255,18 @@ final class Session: ObservableObject {
                         self.showSound()
                     }
                 }
-            }, onError: { [weak self] message in
+            }, onError: { [weak self] error in
                 DispatchQueue.main.async {
                     guard let self, self.sessionID == id else { return }
-                    if self.phase == .requesting { self.fail(message) }
-                    if self.phase == .live {
-                        self.issue = message
+                    if self.phase == .requesting { self.connectionFailed(error) }
+                    else if self.phase == .live {
+                        self.issue = error.localizedDescription
                         self.stop()
                     }
                 }
             })
             guard sessionID == id, phase == .requesting else { await source.stop(); return }
+            timeout?.cancel()
             // Keep the last caption available through model loading and
             // permission prompts. Only a successful capture replaces it.
             clearHistory()
@@ -267,12 +277,20 @@ final class Session: ObservableObject {
             scheduleCheckIn()
         } catch {
             guard sessionID == id, phase == .requesting else { return }
-            if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue || !CGPreflightScreenCaptureAccess() {
-                needsAccess = true
-                fail("Allow Lantern in Privacy & Security → Screen & System Audio Recording, then quit and reopen Lantern.")
-            } else {
-                fail(error.localizedDescription)
-            }
+            connectionFailed(error)
+        }
+    }
+
+    // A screen preflight cannot tell us why audio capture failed. Preserve the
+    // actual error whether it came from startCapture or its delegate.
+    private func connectionFailed(_ error: Error) {
+        let failure = error as NSError
+        if failure.domain == SCStreamError.errorDomain &&
+            failure.code == SCStreamError.Code.userDeclined.rawValue {
+            needsAccess = true
+            fail("macOS denied this attempt. Check Lantern in Privacy & Security → Screen & System Audio Recording.")
+        } else {
+            fail("\(failure.localizedDescription) (\(failure.domain) \(failure.code))")
         }
     }
 

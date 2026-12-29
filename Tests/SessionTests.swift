@@ -1,4 +1,5 @@
 import Foundation
+import ScreenCaptureKit
 
 final class TestEngine: SpeechEngine {
     let emit: (WorkerEvent) -> Void
@@ -18,12 +19,14 @@ final class TestEngine: SpeechEngine {
 
 @MainActor
 final class TestSource: PlaybackSource {
-    var interrupt: ((String) -> Void)?
+    var interrupt: ((Error) -> Void)?
+    var startupError: Error?
     var send: ((Data) -> Void)?
     var pauseConnection = false
     var pending: CheckedContinuation<Void, Never>?
     var stops = 0
-    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (String) -> Void) async throws {
+    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (Error) -> Void) async throws {
+        if let startupError { throw startupError }
         interrupt = onError
         send = onPCM
         if pauseConnection { await withCheckedContinuation { pending = $0 } }
@@ -33,6 +36,10 @@ final class TestSource: PlaybackSource {
 
 @main @MainActor
 enum SessionTests {
+    static func testError(_ message: String) -> NSError {
+        NSError(domain: "TestAudio", code: 42, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     static func wait(for predicate: () -> Bool) async throws {
         for _ in 0..<200 {
             if predicate() { return }
@@ -112,7 +119,7 @@ enum SessionTests {
         session.toggle()
         try await wait { session.checkIn != nil }
         precondition(!session.stoppedForInactivity && session.line == nil)
-        source.interrupt?("Interrupted")
+        source.interrupt?(testError("Interrupted"))
         try await wait { !session.active }
         precondition(session.checkIn == nil && source.stops == 3 && session.line == nil)
         precondition(session.reviewSnapshot() == nil)
@@ -122,6 +129,7 @@ enum SessionTests {
     static func checkUnsuccessfulStarts(_ session: Session, source: TestSource,
                                         engine: () -> TestEngine) async throws {
         let retained = session.line?.id
+        let keepTranscript = session.keepTranscript
         let ids = session.reviewSnapshot()!.entries.map { $0.line.id }
         precondition(retained != nil)
         session.toggle()
@@ -135,13 +143,53 @@ enum SessionTests {
         try await wait { source.pending != nil }
         precondition(session.phase == .requesting && session.line?.id == retained)
         engine().emit(.caption(line(998)))
-        source.interrupt?("Connection failed")
+        source.interrupt?(testError("Connection failed"))
         try await wait { !session.active }
-        precondition(session.issue == "Connection failed" && session.line?.id == retained)
+        precondition(session.issue == "Connection failed (TestAudio 42)" && session.line?.id == retained)
         precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == ids)
         source.pauseConnection = false
         source.pending?.resume()
         source.pending = nil
+
+        let denied = SCStreamError.Code.userDeclined.rawValue
+        let audioFailure = SCStreamError.Code.failedToStartAudioCapture.rawValue
+        for (domain, code, permission) in [
+            (SCStreamError.errorDomain, denied, true),
+            ("OtherDomain", denied, false),
+            (SCStreamError.errorDomain, audioFailure, false),
+            (SCStreamError.errorDomain, denied, true)
+        ] {
+            source.startupError = NSError(domain: domain, code: code)
+            session.toggle()
+            try await wait { !session.active }
+            precondition(session.needsAccess == permission)
+            if !permission { precondition(session.issue?.contains("\(domain) \(code)") == true) }
+            precondition(session.line?.id == retained && session.keepTranscript == keepTranscript)
+            precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == ids)
+        }
+        source.startupError = nil
+    }
+
+    static func checkConnectionTimeout(store: TranscriptStore) async throws {
+        let stalled = TestSource()
+        stalled.pauseConnection = true
+        let fresh = TestSource()
+        var next = stalled
+        let session = Session(store: store, connectionTimeout: .milliseconds(150),
+                              makeEngine: TestEngine.init, makeSource: { next })
+        session.toggle()
+        try await wait { stalled.pending != nil && !session.active }
+        precondition(!session.needsAccess && session.issue?.contains("in time") == true)
+        next = fresh
+        session.toggle()
+        try await wait { session.phase == .live }
+        stalled.pending?.resume()
+        stalled.interrupt?(testError("Stale callback"))
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(session.phase == .live && session.issue == nil && fresh.stops == 0)
+        session.stop()
+        try await wait { !session.active }
+        print("Mac audio timeout and retry passed")
     }
 
     static func main() async throws {
@@ -152,6 +200,7 @@ enum SessionTests {
             try? FileManager.default.removeItem(at: root)
         }
         checkDeadlines()
+        try await checkConnectionTimeout(store: store)
         try await checkInFlow(store: store)
         var engine: TestEngine!
         let source = TestSource()
@@ -210,7 +259,7 @@ enum SessionTests {
         precondition(session.keepTranscript)
         session.toggle()
         try await wait { session.phase == .live }
-        precondition(session.line == nil && session.current == nil && session.issue == nil)
+        precondition(session.line == nil && session.current == nil && session.issue == nil && !session.needsAccess)
         precondition(!session.keepTranscript && session.review.wholeSession && session.review.entries.isEmpty)
         firstSource?(audible)
         previous.emit(.caption(line(999)))
@@ -234,7 +283,7 @@ enum SessionTests {
         session.toggleFlag(spoken.id)
         for _ in 0..<2 { engine.emit(.warning("Skipped older audio to catch up with playback.")) }
         engine.final = line(444, lagMs: 5000)
-        source.interrupt?("Capture ended")
+        source.interrupt?(testError("Capture ended"))
         try await wait { !session.active }
         precondition(session.issue == "Capture ended" && engine.finishCount == 1)
         precondition(session.line?.id == engine.final!.id)

@@ -8,7 +8,7 @@ final class SystemAudio: NSObject {
     @MainActor private var stream: SCStream?
 
     @MainActor
-    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (String) -> Void) async throws {
+    func start(onPCM: @escaping (Data) -> Void, onError: @escaping (Error) -> Void) async throws {
         guard output == nil else { throw CaptureError.busy }
         let sink = AudioOutput(onPCM: onPCM, onError: onError)
         output = sink
@@ -59,10 +59,10 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "captions.system-audio", qos: .userInitiated)
     private let converter = PCMConverter()
     private let onPCM: (Data) -> Void
-    private let onError: (String) -> Void
+    private let onError: (Error) -> Void
     private var active = true
 
-    init(onPCM: @escaping (Data) -> Void, onError: @escaping (String) -> Void) {
+    init(onPCM: @escaping (Data) -> Void, onError: @escaping (Error) -> Void) {
         self.onPCM = onPCM
         self.onError = onError
     }
@@ -78,23 +78,23 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate {
             let pcm = try converter.convert(sample)
             if !pcm.isEmpty { onPCM(pcm) }
         } catch {
-            fail(error.localizedDescription)
+            fail(error)
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        queue.async { self.fail(error.localizedDescription) }
+        queue.async { self.fail(error) }
     }
 
     @available(macOS 14.4, *)
     func userDidStopStream(_ stream: SCStream) {
-        queue.async { self.fail("Audio sharing stopped in Control Center.") }
+        queue.async { self.fail(CaptureError.stopped) }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ error: Error) {
         guard active else { return }
         active = false
-        onError(message)
+        onError(error)
     }
 }
 
@@ -156,12 +156,13 @@ final class PCMConverter {
 }
 
 private enum CaptureError: LocalizedError {
-    case busy, noDisplay, format
+    case busy, noDisplay, format, stopped
 
     var errorDescription: String? {
         switch self {
         case .busy: return "System audio capture is already starting or running."
         case .noDisplay: return "Connect a display and try again."
+        case .stopped: return "Audio sharing stopped in Control Center."
         case .format: return "Could not convert system audio. Check the output device and try again."
         }
     }

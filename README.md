@@ -20,6 +20,16 @@ The Intel ZIP includes Python, the offline models and the app. It targets macOS 
 
 The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download and tests synthetic playback. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
 
+### If recording access is already enabled
+
+The message describes the last connection attempt. Click **Start listening** again after changing settings. If macOS requests a restart, quit Lantern with **⌘Q** and open it again from Applications.
+
+After replacing a locally signed app, the switch may refer to an earlier copy. If macOS still denies access, follow these steps on the Mac running Lantern.
+
+1. Use **Show in Finder** to locate the running copy. If you still have a caption open, choose **Details** to see the controls. Export any review you want to keep, then quit Lantern.
+2. Keep the app you want to run in **Applications**. In [Screen & System Audio Recording](https://support.apple.com/en-gb/guide/mac-help/mchld6aa7d23/14.0/mac/14.0), select only Lantern and click **−**. Click **+** to add that copy of Lantern and enable it.
+3. Open that same copy and start listening. If another error appears, note the message and code, Lantern version and macOS version. You can report the problem without sharing a transcript.
+
 ## Watch a video
 
 1. Open **Lantern.app** and drag the title bar beside the video. **Preview** shows one example with capture off. It disappears when you start listening.

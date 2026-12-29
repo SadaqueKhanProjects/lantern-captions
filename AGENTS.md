@@ -18,7 +18,7 @@ Lantern is a macOS SwiftUI app with an offline Python speech worker. Start with 
 | Swift session, audio conversion, event decoding, reading modes, retention, export | `scripts/test-history` |
 | Tokenisation, word readings, word order | `scripts/test-dictionary .build/Lantern.app/Contents/Resources/Dictionary.sqlite3` |
 | View or window | `scripts/swiftc -warnings-as-errors -whole-module-optimization -typecheck Sources/*.swift` then build and check affected modes |
-| Worker protocol, model or packaging | Rebuild and run both playback tests below. Verify both native Mac CI jobs for the pushed commit. |
+| Worker protocol, model or packaging | Rebuild and run both playback tests below. Verify the Mac CI job at the pushed commit. Run native playback on Apple silicon locally or via the manual Mac downloads workflow before publishing. |
 
 For a fresh Apple silicon checkout, run `PYTHON=python3.13 scripts/setup` once to install dependencies and fetch verified models. See the [build instructions](README.md#install-from-source-on-apple-silicon) for prerequisites and [portable build instructions](README.md#build-the-portable-mac-zips-from-source) for both architectures.
 

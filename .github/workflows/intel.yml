@@ -1,5 +1,7 @@
 name: Mac downloads
 on:
+  # Run the same checks natively on Apple silicon when hosted capacity permits.
+  workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/intel.yml
@@ -14,22 +16,12 @@ permissions:
 
 jobs:
   verify:
-    # Keep the existing required Intel check name on branches that use it.
-    name: ${{ matrix.check }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: macos-15-intel
-            check: verify
-          - arch: arm64
-            runner: macos-26
-            check: verify-arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    # The Intel host can also cross-compile and inspect all arm64 slices.
+    # Native Apple silicon playback is additionally required before release.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-26' || 'macos-15-intel' }}
+    timeout-minutes: 24
     env:
-      LANTERN_ARCH: ${{ matrix.arch }}
+      LANTERN_ARCH: ${{ github.event_name == 'workflow_dispatch' && 'arm64' || 'x86_64' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -40,11 +32,11 @@ jobs:
           python-version: '3.13'
       - name: Check version and build against the PR base
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
           python3 -m unittest Tests.test_version -v
           python3 scripts/version.py check --base "$BASE_SHA"
-      - name: Build and extract the matching Mac download
+      - name: Build and extract the native Mac download
         run: |
           test "$(uname -m)" = "$LANTERN_ARCH"
           python3 -m venv .venv
@@ -67,3 +59,12 @@ jobs:
         run: scripts/test-playback ".build/Mac Download/Lantern.app/Contents/Resources"
       - name: Check English, Korean and Mandarin switching in the same session
         run: scripts/test-korean ".build/Mac Download/Lantern.app/Contents/Resources"
+      - name: Cross-compile and verify the other Mac download
+        run: |
+          if [[ "$LANTERN_ARCH" == x86_64 ]]; then target=arm64; else target=x86_64; fi
+          python3 scripts/build-portable "$target"
+          archive=$(python3 scripts/version.py archive --arch "$target")
+          (cd .build && shasum -a 256 -c "$archive.sha256")
+          ditto -x -k ".build/$archive" ".build/Cross Download"
+          codesign --verify --strict --deep ".build/Cross Download/Lantern.app"
+          python3 scripts/check-portable "$target" ".build/Cross Download/Lantern.app"

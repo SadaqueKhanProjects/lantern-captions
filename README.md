@@ -18,7 +18,7 @@ The Intel ZIP includes Python, the offline models and the app. It targets macOS 
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
-The [Mac downloads workflow](.github/workflows/intel.yml) builds each ZIP on the matching architecture and tests synthetic playback with the extracted app. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
+The [Mac downloads workflow](.github/workflows/intel.yml) builds and checks both ZIPs on each pull request and tests playback on Intel. For native Apple silicon playback, use the manual workflow or run the checks locally before publishing. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
 
 ### If recording access is already enabled
 

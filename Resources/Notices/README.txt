@@ -17,7 +17,7 @@ https://github.com/Gilgamesh-J/X-ASR
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
 X-ASR and sherpa-onnx use the Apache License 2.0, included at
 ../packages/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE.
-The Intel build links the Python extension directly to its bundled
+The portable build links the Python extension directly to its bundled
 ONNX Runtime and omits the unused C and C++ API libraries.
 For Microsoft's ONNX Runtime 1.28.2, see ../models/sherpa-licenses/LICENSE
 and ../models/sherpa-licenses/ThirdPartyNotices.txt.
@@ -51,9 +51,9 @@ and configurations from OpenCC. See ../packages/opencc/NOTICE.txt and
 https://github.com/yichen0831/opencc-python
 https://github.com/BYVoid/OpenCC
 
-Intel distribution
+Portable distributions
 
-On Intel Macs, Python 3.11 and its bundled dependencies come from
+Both Mac downloads include Python 3.11 and its bundled dependencies from
 python-build-standalone. Their notices are in ../runtime/licenses.
 Individual Python package notices are retained under ../packages,
 including onnxruntime/ThirdPartyNotices.txt. The staged faster-whisper

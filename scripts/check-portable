@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Check the native dependencies and portability of a Mac app, including after extraction."""
+from pathlib import Path
+import argparse
+import re
+import subprocess
+import sys
+
+import version
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("arch", choices=version.ARCHIVES)
+parser.add_argument("app", type=Path)
+args = parser.parse_args()
+app = args.app.resolve(strict=True)
+version.check(version.read(), app=app)
+resources = app / "Contents/Resources"
+python = resources / "runtime/bin/python3.11"
+for file in (app / "Contents/MacOS/Lantern", python):
+    if not file.is_file() or not file.stat().st_mode & 0o111:
+        sys.exit(f"Missing executable {file}")
+
+# The standalone runtime and some adapted components ship their notices
+# separately from the native libraries. Check the extracted bundle too.
+for notice in ("Notices/README.txt", "Notices/CC-CEDICT.txt", "Notices/CTranslate2-LICENSE.txt",
+               "runtime/licenses/LICENSE.cpython.txt", "packages/onnxruntime/ThirdPartyNotices.txt",
+               "packages/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE",
+               "models/sherpa-licenses/LICENSE", "models/sherpa-licenses/ThirdPartyNotices.txt"):
+    if not (resources / notice).is_file():
+        sys.exit(f"Missing notice: {notice}")
+
+native = [app / "Contents/MacOS/Lantern", python]
+for path in resources.rglob("*"):
+    if path.is_symlink() and not path.resolve(strict=True).is_relative_to(app):
+        sys.exit(f"External symlink: {path}")
+    if path.name in {"__pycache__", ".DS_Store", "python-path", ".env"}:
+        sys.exit(f"Unwanted file: {path}")
+    if path.suffix in {".so", ".dylib"}:
+        native.append(path)
+
+# Inspect all load commands in one invocation. Require system or bundled libraries.
+listing = subprocess.check_output(["otool", "-arch", args.arch, "-l", *native], text=True)
+checked = set()
+for section in re.split(r"(?=^/.*:$)", listing, flags=re.MULTILINE):
+    if not section.strip():
+        continue
+    path = Path(section.splitlines()[0].split(" (architecture")[0].rstrip(":"))
+    for command in section.split("Load command "):
+        if re.search(r"cmd LC_(?:BUILD_VERSION|VERSION_MIN_MACOSX)\s", command):
+            minimum = re.search(r"\b(?:minos|version) ([.\d]+)", command)[1]
+            if tuple(map(int, minimum.split(".")[:2])) > (14, 0):
+                sys.exit(f"{path} requires macOS {minimum}")
+            checked.add(path)
+        if re.search(r"cmd LC_(?:LOAD|LOAD_WEAK|REEXPORT)_DYLIB\s", command):
+            library = re.search(r"\bname (.*?) \(offset", command)[1]
+            if library.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            if library.startswith("@loader_path/"):
+                target = (path.parent / library.removeprefix("@loader_path/")).resolve()
+                if target.is_relative_to(app) and target.is_file():
+                    continue
+            sys.exit(f"Unexpected dependency in {path}: {library}")
+if set(native) != checked:
+    sys.exit(f"Missing {args.arch} slice or OS metadata: {set(native) - checked}")
+print(f"Verified {len(checked)} {args.arch} binaries and their dependencies")

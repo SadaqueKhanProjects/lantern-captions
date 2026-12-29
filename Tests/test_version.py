@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import plistlib
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -23,6 +25,17 @@ class VersionTests(unittest.TestCase):
                 self.assertEqual(updated, version.Version(expected, 100))
                 version.check(updated, base=current, tag=f"v{expected}")
                 self.assertEqual(updated.archive, f"Lantern-{expected}-Intel.zip")
+
+    def test_portable_archives_use_separate_names_and_keep_the_default_intel_cli(self):
+        def archive(*args):
+            return subprocess.check_output(
+                [sys.executable, version.ROOT / "scripts/version.py", "archive", *args], text=True
+            ).strip()
+
+        current = version.read()
+        self.assertEqual(archive(), current.archive)
+        self.assertEqual(archive("--arch", "x86_64"), current.archive)
+        self.assertEqual(archive("--arch", "arm64"), f"Lantern-{current.number}-AppleSilicon.zip")
 
     def test_legacy_numbers_are_read_only_for_migration(self):
         info = {version.NUMBER: "1.11", version.BUILD: "12", "CFBundleName": "Lantern"}

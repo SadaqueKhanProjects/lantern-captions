@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INFO = ROOT / "Resources/Info.plist"
 NUMBER = "CFBundleShortVersionString"
 BUILD = "CFBundleVersion"
+ARCHIVES = {"x86_64": "Intel", "arm64": "AppleSilicon"}
 PARTS = ("major", "minor", "patch")
 
 
@@ -25,7 +26,10 @@ class Version(NamedTuple):
 
     @property
     def archive(self):
-        return f"Lantern-{self.number}-Intel.zip"
+        return self.archive_for("x86_64")
+
+    def archive_for(self, arch):
+        return f"Lantern-{self.number}-{ARCHIVES[arch]}.zip"
 
     def bumped(self, part):
         values = list(map(int, self.number.split(".")))
@@ -77,7 +81,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tag", help="print the Git tag")
-    commands.add_parser("archive", help="print the Intel ZIP filename")
+    archive = commands.add_parser("archive", help="print the portable ZIP filename")
+    archive.add_argument("--arch", choices=ARCHIVES, default="x86_64")
     commands.add_parser("bump", help="advance the version and build in Info.plist").add_argument("part", choices=PARTS)
     verify = commands.add_parser("check", help="validate the source and optional release inputs")
     verify.add_argument("--base", help="Git revision to compare against")
@@ -90,7 +95,7 @@ def main():
         else:
             version = read()
             if args.command in ("tag", "archive"):
-                print(getattr(version, args.command))
+                print(version.tag if args.command == "tag" else version.archive_for(args.arch))
                 return
             base = None
             if args.base:

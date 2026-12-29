@@ -18,7 +18,7 @@ The Intel ZIP includes Python, the offline models and the app. It targets macOS 
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.
 3. Start listening as described below. Each Mac needs its own recording permission. The first model load can take longer than subsequent starts.
 
-The [Intel Mac workflow](.github/workflows/intel.yml) builds a fresh download and tests synthetic playback. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
+The [Mac downloads workflow](.github/workflows/intel.yml) builds each ZIP on the matching architecture and tests synthetic playback with the extracted app. Actual latency depends on the Mac and workload. Individual streaming services can restrict audio capture.
 
 ### If recording access is already enabled
 
@@ -126,11 +126,16 @@ By default, the last 30 captions are available in memory while listening. A held
 
 **Export before starting again or quitting.** Clear removes the transcript in memory. Each line expires after 24 hours, and a new successful session or quitting clears the whole buffer. Tick **Keep next transcript for review** to collect another session. Files you save yourself stay until you delete them.
 
-## Build the Intel ZIP from source
+## Build the portable Mac ZIPs from source
 
-Use Xcode with the macOS 14.5 SDK or newer and Python 3.13 with pip. Run `python3 scripts/build-intel` from the repository root. The build downloads pinned standalone Python archives, checks wheel and model hashes, validates the Intel libraries and writes the ZIP and SHA-256 file into `.build`. It does not change the installed app.
+Use Xcode with the macOS 14.5 SDK or newer and Python 3.13 with pip. From the repository root, run the command for the target Mac.
 
-The Intel release uses [a separate dependency lock](engine/requirements-intel.txt) and includes [upstream notices](Resources/Notices/README.txt). Its adapted faster-whisper module accepts PCM arrays only. The native audio path provides the arrays and needs no file decoder.
+| Target | Build command | Output in `.build` |
+| --- | --- | --- |
+| Apple silicon | `python3 scripts/build-portable arm64` | `Lantern-<version>-AppleSilicon.zip` |
+| Intel | `python3 scripts/build-portable x86_64` | `Lantern-<version>-Intel.zip` |
+
+The original `python3 scripts/build-intel` command still builds the Intel ZIP. Each build bundles a verified standalone Python runtime, checks the [wheel hashes](engine/requirements-portable.txt) and model hashes, validates native libraries and writes the ZIP with its SHA-256 file. Both builds include the [upstream notices](Resources/Notices/README.txt). The adapted faster-whisper module accepts PCM arrays from Lantern’s native audio path. Neither build installs the app.
 
 ## Install from source on Apple silicon
 
@@ -199,17 +204,21 @@ For a separate English accuracy check, run `.venv/bin/python -m Tests.evaluate_s
 
 This check runs the full recognition path without a playback deadline. It measures English transcription on synthetic speech. It does not measure translation quality or predict accuracy on a particular show.
 
-To test the Intel ZIP on an Intel Mac or an Apple silicon Mac with Rosetta, use a fresh extraction directory. The speech test also needs Python 3.13 in `.venv` to read a WAV file. If you skipped the Apple silicon setup, run `python3.13 -m venv .venv` first.
+Test the extracted ZIP on the matching Mac. Rosetta can also run the Intel tests on Apple silicon. The playback script needs Python 3.13 in `.venv` to read a WAV file. If you skipped setup, run `python3.13 -m venv .venv` first.
 
 ```sh
-archive=$(python3 scripts/version.py archive)
+export LANTERN_ARCH=arm64  # Use x86_64 for Intel.
+archive=$(python3 scripts/version.py archive --arch "$LANTERN_ARCH")
 (cd .build && shasum -a 256 -c "$archive.sha256")
-ditto -x -k ".build/$archive" ".build/Intel Download"
-python3 scripts/check-intel ".build/Intel Download/Lantern.app"
-LANTERN_ARCH=x86_64 scripts/test-history
-LANTERN_ARCH=x86_64 scripts/test-dictionary ".build/Intel Download/Lantern.app/Contents/Resources/Dictionary.sqlite3"
-LANTERN_ARCH=x86_64 scripts/test-playback ".build/Intel Download/Lantern.app/Contents/Resources"
-scripts/test-korean ".build/Intel Download/Lantern.app/Contents/Resources"
+destination=$(mktemp -d .build/verify.XXXXXX)
+ditto -x -k ".build/$archive" "$destination"
+app="$destination/Lantern.app"
+codesign --verify --strict --deep "$app"
+python3 scripts/check-portable "$LANTERN_ARCH" "$app"
+scripts/test-history
+scripts/test-dictionary "$app/Contents/Resources/Dictionary.sqlite3"
+scripts/test-playback "$app/Contents/Resources"
+scripts/test-korean "$app/Contents/Resources"
 ```
 
 To check live capture after granting access, play English dialogue, switch to Korean, then Mandarin and back to English. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.

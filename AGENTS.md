@@ -18,9 +18,9 @@ Lantern is a macOS SwiftUI app with an offline Python speech worker. Start with 
 | Swift session, audio conversion, event decoding, reading modes, retention, export | `scripts/test-history` |
 | Tokenisation, word readings, word order | `scripts/test-dictionary .build/Lantern.app/Contents/Resources/Dictionary.sqlite3` |
 | View or window | `scripts/swiftc -warnings-as-errors -whole-module-optimization -typecheck Sources/*.swift` then build and check affected modes |
-| Worker protocol, model or packaging | Rebuild and run both playback tests below. Verify Intel CI for the pushed commit. |
+| Worker protocol, model or packaging | Rebuild and run both playback tests below. Verify both native Mac CI jobs for the pushed commit. |
 
-For a fresh Apple silicon checkout, run `PYTHON=python3.13 scripts/setup` once to install dependencies and fetch verified models. See the [build instructions](README.md#install-from-source-on-apple-silicon) for prerequisites and [Intel instructions](README.md#build-the-intel-zip-from-source) for the portable build.
+For a fresh Apple silicon checkout, run `PYTHON=python3.13 scripts/setup` once to install dependencies and fetch verified models. See the [build instructions](README.md#install-from-source-on-apple-silicon) for prerequisites and [portable build instructions](README.md#build-the-portable-mac-zips-from-source) for both architectures.
 
 ```sh
 scripts/build
@@ -41,9 +41,9 @@ The Python unit tests import the checkout. The dictionary cache test can skip be
 
 ## Version a release
 
-[Resources/Info.plist](Resources/Info.plist) supplies the release number and build for both apps, About Lantern, the Intel ZIP name and the transcript metadata. Keep the JSON schema version independent. Leave both bundle values alone on ordinary development PRs.
+[Resources/Info.plist](Resources/Info.plist) supplies the release number and build for both apps, About Lantern, the ZIP names and the transcript metadata. Keep the JSON schema version independent. Leave both bundle values alone on ordinary development PRs.
 
 1. Fetch tags and check the [last published release](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest). Choose **patch** for compatible fixes and performance work, **minor** for new capabilities, or **major** for incompatible changes to supported workflows or data contracts.
 2. On the release branch run `python3 scripts/version.py bump patch` once, substituting `minor` or `major` when appropriate. This resets less significant components and increments the build by one. Add a new section at the top of [CHANGELOG.md](CHANGELOG.md), keeping previous entries. Run `python3 -m unittest Tests.test_version -v` and `python3 scripts/version.py check --base origin/main`.
-3. Complete the normal PR checks and merge. Use the exact verified tree for both builds. Follow the [Intel build](README.md#build-the-intel-zip-from-source) and [playback checks](README.md#verification). Get the expected Git tag and ZIP name with `python3 scripts/version.py tag` and `python3 scripts/version.py archive`.
-4. Before publishing, run `python3 scripts/version.py check --base "$previous_tag" --tag "$new_tag" --app ".build/Intel Download/Lantern.app"` using the previous published tag and proposed release tag. Compare the ZIP checksum, attach the ZIP and its SHA-256 file to the release for the merged commit, then verify the public download and tag. Never reuse a published tag or replace an old download.
+3. Complete the normal PR checks and merge. Use the exact verified tree for both [portable builds](README.md#build-the-portable-mac-zips-from-source). Run the [extraction and playback checks](README.md#verification) for each. Get the tag with `python3 scripts/version.py tag` and the filenames with `python3 scripts/version.py archive --arch arm64` and `python3 scripts/version.py archive --arch x86_64`.
+4. For each extracted app run `python3 scripts/version.py check --base "$previous_tag" --tag "$new_tag" --app "$app"` using the previous published tag and proposed release tag. Publish both ZIPs and their SHA-256 files together on GitHub Releases for the merged commit. Verify the public downloads, checksums and tag. Never reuse a published tag or replace an old download. Leave installed copies untouched and keep distribution on GitHub unless the user asks otherwise.

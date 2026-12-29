@@ -35,6 +35,7 @@ final class Session: ObservableObject {
     @Published private(set) var needsAccess = false
     @Published private(set) var warning: String?
     @Published private(set) var hasSound = false
+    @Published private(set) var inactivity: ListeningLimit.Inactivity = .listening
     @Published private(set) var checkIn: ListeningLimit.Window?
     @Published private(set) var stoppedForInactivity = false
     @Published var keepTranscript = false
@@ -323,23 +324,16 @@ final class Session: ObservableObject {
 
     private func listen(to source: PlaybackSource, worker: SpeechEngine, id: UUID) async {
         guard sessionID == id, phase == .requesting else { return }
-        let gate = ListeningLimit()
+        let gate = ListeningLimit(timing: timing)
         limit = gate
         do {
-            var nextSample: TimeInterval = 0
             try await source.start(onPCM: { [weak self] pcm in
-                guard gate.forward({ worker.send(pcm) }) else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                guard now >= nextSample else { return }
-                nextSample = now + 0.2
-                let audible = pcm.withUnsafeBytes { bytes in
-                    bytes.bindMemory(to: Int16.self).contains { $0.magnitude > 95 }
-                }
-                if audible {
-                    DispatchQueue.main.async {
-                        guard let self, self.sessionID == id, self.phase == .live else { return }
-                        self.showSound()
-                    }
+                let event = gate.forward(pcm, send: worker.send)
+                guard event != .none else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.sessionID == id, self.phase == .live else { return }
+                    self.showSound()
+                    if event == .resumed { self.refreshListeningLimit() }
                 }
             }, onError: { [weak self] error in
                 DispatchQueue.main.async {
@@ -360,7 +354,8 @@ final class Session: ObservableObject {
             keepTranscript = false
             started = Date()
             phase = .live
-            scheduleCheckIn()
+            gate.start()
+            refreshListeningLimit()
         } catch {
             guard sessionID == id, phase == .requesting else { return }
             connectionFailed(error)
@@ -380,36 +375,33 @@ final class Session: ObservableObject {
         }
     }
 
-    private func scheduleCheckIn(replacing previous: ListeningLimit.Window? = nil) {
-        guard let window = limit?.schedule(timing, replacing: previous) else {
-            stopForInactivity()
-            return
-        }
+    /// Re-read the gate at each transition. Ongoing playback can move the next
+    /// idle deadline without creating a new timer for every audio buffer.
+    private func refreshListeningLimit() {
+        guard phase == .live, let limit else { return }
         checkInTask?.cancel()
-        checkIn = nil
-        let id = sessionID
+        guard let state = limit.state() else { stopForInactivity(); return }
+        if inactivity != state.inactivity { inactivity = state.inactivity }
+        if checkIn != state.checkIn { checkIn = state.checkIn }
         checkInTask = Task { [weak self] in
-            let clock = ContinuousClock()
-            do {
-                try await clock.sleep(until: window.prompt)
-                guard !Task.isCancelled, self?.sessionID == id, self?.phase == .live else { return }
-                if clock.now < window.deadline {
-                    self?.checkIn = window
-                    try await clock.sleep(until: window.deadline)
-                }
-                guard !Task.isCancelled, self?.sessionID == id, self?.phase == .live else { return }
-                self?.stopForInactivity()
-            } catch is CancellationError {
+            do { try await ContinuousClock().sleep(until: state.nextUpdate) }
+            catch is CancellationError { return }
+            catch {
+                if !Task.isCancelled, self?.limit === limit { self?.stopForInactivity() }
                 return
-            } catch {
-                if !Task.isCancelled, self?.sessionID == id { self?.stopForInactivity() }
             }
+            guard !Task.isCancelled, self?.limit === limit else { return }
+            self?.refreshListeningLimit()
         }
     }
 
     func respond(to window: ListeningLimit.Window, keepListening: Bool) {
         guard phase == .live, checkIn == window else { return }
-        if keepListening { scheduleCheckIn(replacing: window) } else { stop() }
+        guard keepListening else { stop(); return }
+        limit?.renew(window)
+        // A callback may have cancelled the idle prompt, or the deadline
+        // may have passed while waiting for the main actor.
+        refreshListeningLimit()
     }
 
     private func stopForInactivity() {
@@ -423,6 +415,7 @@ final class Session: ObservableObject {
         checkInTask?.cancel()
         checkInTask = nil
         checkIn = nil
+        inactivity = .listening
     }
 
     private func showSound() {

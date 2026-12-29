@@ -7,9 +7,9 @@ import SwiftUI
 final class CheckInPanel {
     private var panel: NSPanel?
 
-    func show(deadline: ContinuousClock.Instant, onContinue: @escaping () -> Void, onStop: @escaping () -> Void) {
+    func show(for checkIn: ListeningLimit.Window, onContinue: @escaping () -> Void, onStop: @escaping () -> Void) {
         dismiss()
-        let card = CheckInCard(deadline: deadline, onContinue: onContinue, onStop: onStop)
+        let card = CheckInCard(checkIn: checkIn, onContinue: onContinue, onStop: onStop)
         let host = CheckInHost(rootView: card)
         let window = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -44,14 +44,14 @@ private final class CheckInHost: NSHostingView<CheckInCard> {
 }
 
 private struct CheckInCard: View {
-    let deadline: ContinuousClock.Instant
+    let checkIn: ListeningLimit.Window
     let onContinue: () -> Void
     let onStop: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                Image(systemName: "waveform")
+                Image(systemName: checkIn.reason == .silence ? "moon.fill" : "waveform")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(amber)
                     .frame(width: 42, height: 42)
@@ -61,8 +61,11 @@ private struct CheckInCard: View {
                     Text("Still watching?")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
+                    Text(checkIn.reason == .silence ? "No sustained audio for 10 minutes" : "Hourly check-in")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(amber)
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let remaining = ContinuousClock.now.duration(to: deadline).components
+                        let remaining = ContinuousClock.now.duration(to: checkIn.deadline).components
                         let seconds = max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0))
                         Text("Listening stops in \(seconds) \(seconds == 1 ? "second" : "seconds")")
                             .font(.system(size: 13).monospacedDigit())
@@ -80,19 +83,13 @@ private struct CheckInCard: View {
                         .contentShape(Rectangle())
                 }
                 Button(action: onContinue) {
-                    HStack(spacing: 8) {
-                        Text("Keep listening")
-                        Text("+1 hr").font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.black.opacity(0.1), in: Capsule())
-                    }
-                    .foregroundStyle(.black.opacity(0.88))
-                    .frame(maxWidth: .infinity).frame(height: 36)
-                    .background(mint, in: RoundedRectangle(cornerRadius: 9))
-                    .contentShape(Rectangle())
+                    Text("Keep listening")
+                        .foregroundStyle(.black.opacity(0.88))
+                        .frame(maxWidth: .infinity).frame(height: 36)
+                        .background(mint, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Keep listening")
-                .accessibilityHint("Continue for another hour")
+                .accessibilityHint("Continue this session and reset both check-in timers")
             }
             .buttonStyle(.plain)
             .font(.system(size: 13, weight: .semibold))

@@ -26,7 +26,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.checkInPanel.dismiss()
                 return
             }
-            self.checkInPanel.show(deadline: window.deadline, onContinue: { [weak self] in
+            self.checkInPanel.show(for: window, onContinue: { [weak self] in
                 self?.session.respond(to: window, keepListening: true)
             }, onStop: { [weak self] in
                 self?.session.respond(to: window, keepListening: false)

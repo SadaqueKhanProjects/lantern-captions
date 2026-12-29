@@ -1,6 +1,13 @@
 # Lantern change log
 
-[Latest Intel download and checksum](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
+[Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
+
+## 1.13.0 (build 18)
+
+- Show **Waiting for audio** after 30 quiet seconds. After five minutes, **Standby** stops streaming silence to the recogniser and keeps your current caption visible.
+- Resume playback to wake Lantern. A short alert alone does not reset the inactivity timer.
+- After ten quiet minutes, **Still watching?** gives you 60 seconds to respond. If you do nothing and playback stays quiet, Lantern stops automatically. The hourly check-in still needs a response even during continuous playback.
+- Choose an Intel or Apple silicon ZIP on GitHub Releases. Both include the runtime, models and dictionary.
 
 ## 1.12.0 (build 17)
 

@@ -52,25 +52,53 @@ enum SessionTests {
         Caption(english: "Thanks #\(n)", chinese: "谢谢！", pinyin: "Xiè xie!", lagMs: lagMs)
     }
 
-    static func checkDeadlines() {
-        let gate = ListeningLimit()
-        let start = ContinuousClock.now
-        precondition(!gate.forward(now: start) { preconditionFailure() })
-        let first = gate.schedule(.init(), now: start)!
-        precondition(first.prompt == start + .seconds(3600))
-        precondition(first.deadline == start + .seconds(3660))
-        precondition(gate.schedule(.init(), replacing: first, now: start) == nil)
-        precondition(gate.forward(now: first.deadline - .milliseconds(1)) {})
-        let next = gate.schedule(.init(), replacing: first, now: first.prompt + .seconds(30))!
-        precondition(next.prompt == start + .seconds(7230))
-        precondition(gate.schedule(.init(), replacing: first, now: first.prompt) == nil)
-        precondition(gate.forward(now: first.deadline) {})
-        // A late answer is invalid even if the main actor has yet to run the timer.
-        precondition(gate.schedule(.init(), replacing: next, now: next.deadline) == nil)
-        precondition(!gate.forward(now: next.deadline) { preconditionFailure() })
-        precondition(!gate.forward(now: next.deadline + .seconds(5000)) { preconditionFailure() })
-        gate.close()
-        precondition(!gate.forward(now: start) { preconditionFailure() })
+    static func checkSilentSession(store: TranscriptStore) async throws {
+        var engine: TestEngine!
+        let source = TestSource()
+        let session = Session(store: store,
+            timing: .init(responseTime: .milliseconds(500), waitingAfter: .milliseconds(120),
+                          standbyAfter: .milliseconds(280), idleAfter: .milliseconds(460)),
+            makeEngine: { handler in
+                engine = TestEngine(handler)
+                return engine
+            }, makeSource: { source })
+        session.keepTranscript = true
+        session.toggle()
+        try await wait { session.phase == .live }
+        let first = line(1)
+        engine.emit(.caption(first))
+        try await wait { session.inactivity == .waiting }
+        session.holdCaption(first.id)
+        try await wait { session.inactivity == .standby }
+        source.send?(Data(repeating: 0, count: 320))
+        precondition(engine.packets == 0)
+        source.send?(Data(repeating: 1, count: 6400))
+        try await wait { session.checkIn != nil }
+        let silent = session.checkIn!
+        precondition(silent.reason == .silence && engine.packets == 1)
+        source.send?(Data(repeating: 1, count: 32000))
+        try await wait { session.checkIn == nil && session.inactivity == .listening }
+        precondition(session.active && engine.packets == 2 && engine.finishCount == 0)
+        session.respond(to: silent, keepListening: false)
+        engine.emit(.caption(line(2)))
+        try await wait { session.newerCount == 1 }
+        precondition(session.current?.id == first.id)
+        try await wait { session.checkIn != nil }
+        session.respond(to: session.checkIn!, keepListening: true)
+        precondition(session.checkIn == nil && session.inactivity == .listening)
+        // No further callbacks. The timer alone must stop and drain the worker.
+        engine.final = line(3)
+        try await wait { !session.active }
+        precondition(session.stoppedForInactivity && session.checkIn == nil)
+        precondition(session.inactivity == .listening && engine.finishCount == 1 && source.stops == 1)
+        precondition(session.reviewSnapshot()?.end == .inactivity && session.captionCount == 3)
+        precondition(session.current?.id == first.id)
+        session.toggle()
+        try await wait { session.phase == .live }
+        precondition(!session.stoppedForInactivity && session.inactivity == .listening)
+        session.stop()
+        try await wait { !session.active }
+        print("Silent session, automatic wake, held captions, unattended drain and restart passed")
     }
 
     static func checkInFlow(store: TranscriptStore) async throws {
@@ -305,7 +333,7 @@ enum SessionTests {
         defer {
             try? FileManager.default.removeItem(at: root)
         }
-        checkDeadlines()
+        try await checkSilentSession(store: store)
         try await checkConnectionTimeout(store: store)
         try await checkInFlow(store: store)
         try await checkLiveRewind(store: store)

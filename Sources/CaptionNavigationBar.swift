@@ -17,8 +17,12 @@ struct CaptionNavigationBar: View {
             Spacer(minLength: 2)
             if session.phase == .live && session.followingLive {
                 HStack(spacing: 5) {
-                    Circle().frame(width: 6, height: 6)
-                    Text("Live")
+                    if session.inactivity == .listening {
+                        Circle().frame(width: 6, height: 6)
+                        Text("Live")
+                    } else {
+                        Text("Latest").foregroundStyle(muted)
+                    }
                 }
                 .foregroundStyle(mint)
                 .padding(.trailing, 6)

@@ -30,6 +30,7 @@ struct CaptionView: View {
     private var example: Bool { session.phase == .idle && session.line == nil }
     private var exportable: Bool { !session.active && !session.review.entries.isEmpty }
     private var reviewing: Bool { exportable || (!session.active && session.line != nil) }
+    private var standby: Bool { session.phase == .live && session.inactivity == .standby }
 
     var body: some View {
         let line = example ? previewLine : session.line
@@ -109,9 +110,15 @@ struct CaptionView: View {
 
     private var header: some View {
         HStack(spacing: 3) {
-            Label(headerTitle, systemImage: "captions.bubble")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
-                .lineLimit(1).minimumScaleFactor(0.8)
+            Group {
+                if exportable && session.stoppedForInactivity {
+                    Text(statusTitle).foregroundStyle(amber)
+                } else {
+                    Label(headerTitle, systemImage: "captions.bubble")
+                }
+            }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
+            .lineLimit(1).minimumScaleFactor(0.8)
             if preferencesStore.mode == .natural, let line = session.line {
                 ViewThatFits(in: .horizontal) {
                     Text(line.timestamp, format: .dateTime.hour().minute().second())
@@ -179,8 +186,14 @@ struct CaptionView: View {
                 ProgressView().controlSize(.small)
                 Text(session.phase == .loading ? "Preparing captions…" : "Connecting to Mac audio…")
             } else {
-                Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(amber)
-                if session.active {
+                Image(systemName: standby ? "moon" : "waveform").font(.system(size: 31)).foregroundStyle(amber)
+                if session.phase == .finishing {
+                    Text("Finishing captions…")
+                } else if session.checkIn?.reason == .hourly {
+                    Text("Choose Keep listening to continue.")
+                } else if standby {
+                    Text("Resume your video to continue.")
+                } else if session.active {
                     Text(session.hasSound ? "Listening for dialogue…" : "Play a video to begin.")
                     Text("Auto-detects English, Korean and Mandarin.")
                         .font(.callout).foregroundStyle(muted)
@@ -210,7 +223,15 @@ struct CaptionView: View {
 
     private var statusTitle: String {
         if example { return "Auto-detect" }
-        if reviewing { return session.stoppedForInactivity ? "Missed check-in" : "Stopped" }
+        if !session.active && session.stoppedForInactivity { return "Missed check-in" }
+        if reviewing { return "Stopped" }
+        if session.phase == .live {
+            switch session.inactivity {
+            case .listening: break
+            case .waiting: return "Waiting for audio"
+            case .standby: return "Standby"
+            }
+        }
         return session.phase.rawValue
     }
 
@@ -219,8 +240,10 @@ struct CaptionView: View {
         if reviewing { return "Clears on next start" }
         if session.stoppedForInactivity { return "No check-in response" }
         if session.phase == .live {
+            if session.checkIn?.reason == .hourly { return "Confirm to keep listening" }
+            if standby { return "Resumes when audio returns" }
             if session.review.wholeSession { return "Keeping transcript" }
-            return session.hasSound ? "Rewind up to \(Session.rewindLimit) captions" : "Waiting for audio"
+            return session.line == nil ? "English, Korean, Mandarin" : "Rewind up to \(Session.rewindLimit) captions"
         }
         return "Clears on quit or in 24h"
     }
@@ -236,8 +259,8 @@ struct CaptionView: View {
             if exportable {
                 ExportButton(session: session)
             } else {
-                Image(systemName: "waveform").font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(session.hasSound ? mint : muted)
+                Image(systemName: standby ? "moon.fill" : "waveform").font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(standby ? amber : session.hasSound ? mint : muted)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(statusTitle)
                         .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.8)
@@ -300,7 +323,7 @@ struct CaptionView: View {
             }
             Text("Revisit the last \(Session.rewindLimit) captions while listening. Stop keeps only the latest unless you chose to keep the transcript. Export before restarting or quitting. Captions expire after 24 hours.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Every hour, confirm within 60 seconds to keep listening.")
+            Text("Standby starts after 5 quiet minutes. Playback wakes Lantern. After 10 quiet minutes or every hour, unanswered check-ins stop listening in 60 seconds.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Lantern hears all Mac playback. JSON exports include hidden English and alternative readings. Saved files stay until you delete them. Audio is never saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

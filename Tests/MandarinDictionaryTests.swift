@@ -107,11 +107,48 @@ import Foundation
         precondition(misaligned[0].pinyin == "yín háng" && misaligned[0].pinyinRange == nil)
         let empty = try await words("……。", "……。")
         precondition(empty.isEmpty && StudyGloss.wordOrder(empty) == nil)
+        try await checkNaturalWords(dictionary)
         let noDB = MandarinDictionary(url: url.deletingLastPathComponent().appendingPathComponent("missing.sqlite3"))
         do {
             _ = try await noDB.words(for: Caption(english: "", chinese: "你", pinyin: "nǐ", lagMs: 0))
             preconditionFailure("Expected failure for missing dictionary")
         } catch MandarinDictionary.LookupError.unavailable {}
-        print("Dictionary lookup, word ranges, alternate readings, grammar, mixed scripts and fallback passed")
+        print("Dictionary lookup, word ranges, alternate readings, grammar, mixed scripts, Natural pacing and fallback passed")
+    }
+
+    static func checkNaturalWords(_ dictionary: MandarinDictionary) async throws {
+        func display(_ text: String, _ pinyin: String, duration: Int? = nil) async throws -> NaturalWords {
+            var payload: [String: Any] = ["english": "", "chinese": text, "pinyin": pinyin, "lagMs": 250]
+            payload["speechDurationMs"] = duration
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let caption = try JSONDecoder().decode(Caption.self, from: data)
+            return NaturalWords(caption: caption, words: try await dictionary.words(for: caption))
+        }
+
+        let preview = try await display("我们快迟到了。", "Wǒ men kuài chí dào le。", duration: 3000)
+        precondition(preview.tokens.map(\.characters) == ["我们", "快", "迟到", "了。"])
+        precondition(preview.tokens.map(\.pinyin) == ["Wǒ men", "kuài", "chí dào", "le。"])
+        precondition(preview.initial?.characters == "迟到")
+        precondition(preview.steps.map(\.word.id) == preview.tokens.map(\.id))
+        precondition(preview.steps.map(\.milliseconds) == [1000, 500, 1000, 500])
+
+        let fast = try await display("我们快迟到了。", "Wǒ men kuài chí dào le。", duration: 1200)
+        precondition(fast.steps.map(\.milliseconds) == [400, 200, 400, 200])
+
+        let mixed = try await display("Alex说：“没事儿，快点儿！”", "Alex shuō：“méi shìr， kuài diǎnr！”")
+        precondition(mixed.tokens.map(\.characters) == ["Alex", "说：", "“没事儿，", "快点儿！”"])
+        precondition(mixed.tokens.map(\.pinyin) == ["Alex", "shuō：", "“méi shìr，", "kuài diǎnr！”"])
+        precondition(mixed.steps.map(\.word.characters) == ["说", "没事儿", "快点儿"])
+        precondition(mixed.steps.allSatisfy { $0.milliseconds == 520 })
+
+        let repeated = try await display("还，还。", "Hái，huán。", duration: 220)
+        precondition(repeated.steps.map(\.word.id) == [0, 2])
+        precondition(repeated.steps.allSatisfy { $0.milliseconds == 200 })
+        let slow = try await display("哪儿？", "Nǎr?", duration: 7000)
+        precondition(slow.steps.map(\.milliseconds) == [1100])
+        let names = try await display("Alex 8:30", "Alex 8:30")
+        precondition(names.tokens.count == 2 && names.steps.isEmpty && names.initial == nil)
+        let unavailable = try await display("银行。", "Missing")
+        precondition(unavailable.tokens.isEmpty && unavailable.steps.isEmpty && unavailable.initial == nil)
     }
 }

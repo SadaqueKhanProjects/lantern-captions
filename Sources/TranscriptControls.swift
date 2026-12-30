@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct TranscriptControls: View {
     @ObservedObject var session: Session
+    var inline = false
     @State private var confirmClear = false
 
     var body: some View {
@@ -25,7 +26,8 @@ struct TranscriptControls: View {
                 }
             } else {
                 let previous = !session.review.entries.isEmpty
-                Toggle(previous ? "Keep next transcript for review" : "Keep transcript for review",
+                let title = previous ? "Keep next transcript" : "Keep transcript"
+                Toggle(inline ? title : title + " for review",
                        isOn: $session.keepTranscript)
                     .toggleStyle(.checkbox).tint(mint)
                     .help("Keep text from all Mac playback in memory for one session. Export after Stop, before starting again or quitting. Each caption expires after 24 hours.")
@@ -42,15 +44,15 @@ struct TranscriptControls: View {
                         } message: {
                             Text("All captions and flags in memory will be lost. Any files you exported will stay on disk.")
                         }
-                } else {
+                } else if !inline {
                     Text("Text only").font(.system(size: 11)).foregroundStyle(muted)
                 }
             }
         }
         .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
         .lineLimit(1).minimumScaleFactor(0.85)
-        .padding(.horizontal, 19).frame(height: 33)
-        .background(Color.black.opacity(0.08))
+        .padding(.horizontal, inline ? 6 : 19).frame(height: 33)
+        .background(inline ? .clear : Color.black.opacity(0.08))
     }
 }
 

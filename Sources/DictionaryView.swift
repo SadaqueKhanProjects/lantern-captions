@@ -1,12 +1,11 @@
 import SwiftUI
 
-let dictionaryWidth: CGFloat = 230
-
 /// A single lookup serves both the word buttons and the sidebar. The binding
 /// belongs to one caption ID, including when two consecutive lines sound alike.
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
+    let zoom: Double
     let followingLive: Bool
     var hold: (UUID) -> Void
     @ViewBuilder var content: (CaptionStudy?, Binding<CaptionWord?>) -> Content
@@ -29,12 +28,15 @@ struct DictionaryLayout<Content: View>: View {
         let current = study?.matching(caption?.id)
         HStack(spacing: 0) {
             if visible {
-                DictionaryView(hasCaption: caption != nil, study: current,
-                               visible: $visible, selected: selected)
-                    .id(caption?.id)
-                    .frame(width: dictionaryWidth)
-                    .background(Color.black.opacity(0.18))
-                    .overlay(alignment: .trailing) { Divider() }
+                GeometryReader { bounds in
+                    DictionaryView(hasCaption: caption != nil, study: current,
+                                   visible: $visible, selected: selected, zoom: zoom,
+                                   compact: bounds.size.height < PanelLayout.regularHeight)
+                }
+                .id(caption?.id)
+                .frame(width: PanelLayout.dictionaryWidth)
+                .background(Color.black.opacity(0.18))
+                .overlay(alignment: .trailing) { Divider() }
             }
             content(current, selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,7 +62,8 @@ private struct DictionaryView: View {
     @Binding var selected: CaptionWord?
     private var words: [CaptionWord]? { study?.words }
     @State private var hovered: Int?
-    @AppStorage("size") private var size = 1.0
+    let zoom: Double
+    let compact: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,7 +76,7 @@ private struct DictionaryView: View {
                 Spacer()
                 tool("sidebar.left", "Hide dictionary") { visible = false }
             }
-            .frame(height: 48).padding(.leading, 16).padding(.trailing, 10)
+            .frame(height: compact ? 38 : 48).padding(.leading, 16).padding(.trailing, 10)
             Divider()
             if !hasCaption {
                 hint("Word meanings will appear here with the caption.")
@@ -102,7 +105,7 @@ private struct DictionaryView: View {
                 ProgressView().controlSize(.small)
                 Spacer()
             }
-            if let words, !words.isEmpty {
+            if !compact, let words, !words.isEmpty {
                 Divider()
                 Text(selected == nil ? "Select a word to highlight it" : "Select again to clear")
                     .font(.system(size: 11)).foregroundStyle(muted).frame(height: 30)
@@ -115,30 +118,57 @@ private struct DictionaryView: View {
             .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func reading(_ word: CaptionWord, scale: Double, active: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            if !word.pinyin.isEmpty {
+                Text(word.pinyin).font(.system(size: 16 * scale, weight: .semibold, design: .rounded))
+                    .foregroundStyle(amber)
+            }
+            Text(word.characters).font(.system(size: 17 * scale, weight: .medium))
+                .foregroundStyle(active ? mint : .white)
+        }
+    }
+
+    @ViewBuilder private func disclosure(_ word: CaptionWord, active: Bool) -> some View {
+        if word.meanings.count > 1 {
+            Image(systemName: active ? "chevron.up" : "chevron.down")
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(muted)
+        }
+    }
+
+    @ViewBuilder private func meaning(_ word: CaptionWord, scale: Double, active: Bool) -> some View {
+        if word.meanings.first != word.characters {
+            Text(word.meanings.first ?? "No dictionary entry")
+                .foregroundStyle(Color(white: 0.87)).lineLimit(active ? nil : 2)
+                .font(.system(size: 13.5 * scale))
+        }
+    }
+
     private func row(_ word: CaptionWord) -> some View {
         let active = selected?.id == word.id
-        let scale = min(1.28, max(0.9, size))
+        let scale = min(1.28, max(0.9, zoom))
         return Button {
             selected = active ? nil : word
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    if !word.pinyin.isEmpty {
-                        Text(word.pinyin).font(.system(size: 16 * scale, weight: .semibold, design: .rounded))
-                            .foregroundStyle(amber)
+            VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+                ViewThatFits(in: .horizontal) {
+                    if compact {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            reading(word, scale: scale, active: active)
+                            meaning(word, scale: scale, active: active)
+                                .fixedSize()
+                            Spacer(minLength: 0)
+                            disclosure(word, active: active)
+                        }
                     }
-                    Text(word.characters).font(.system(size: 17 * scale, weight: .medium))
-                        .foregroundStyle(active ? mint : .white)
-                    Spacer(minLength: 0)
-                    if word.meanings.count > 1 {
-                        Image(systemName: active ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(muted)
+                    VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+                        HStack {
+                            reading(word, scale: scale, active: active)
+                            Spacer(minLength: 0)
+                            disclosure(word, active: active)
+                        }
+                        meaning(word, scale: scale, active: active)
                     }
-                }
-                if word.meanings.first != word.characters {
-                    Text(word.meanings.first ?? "No dictionary entry")
-                        .foregroundStyle(Color(white: 0.87)).lineLimit(active ? nil : 2)
-                        .font(.system(size: 13.5 * scale))
                 }
                 if active, word.meanings.count > 1 {
                     Text(word.meanings.dropFirst().prefix(4).joined(separator: "  ·  "))
@@ -147,7 +177,7 @@ private struct DictionaryView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 8).padding(.horizontal, 10)
+            .padding(.vertical, compact ? 3 : 8).padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(active ? mint.opacity(0.13) : hovered == word.id ? Color.white.opacity(0.06) : .clear,
                         in: RoundedRectangle(cornerRadius: 7))

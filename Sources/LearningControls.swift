@@ -24,6 +24,7 @@ struct ReadingPreferences: DynamicProperty {
 }
 
 struct ModeBar: View {
+    var inline = false
     @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
 
     var body: some View {
@@ -47,7 +48,7 @@ struct ModeBar: View {
             }
         }
         .padding(3).background(.black.opacity(0.21), in: RoundedRectangle(cornerRadius: 8))
-        .padding(.horizontal, 19).padding(.bottom, 5)
+        .padding(.horizontal, inline ? 0 : 19).padding(.bottom, inline ? 0 : 5)
     }
 }
 

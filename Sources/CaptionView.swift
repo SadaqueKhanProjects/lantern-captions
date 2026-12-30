@@ -13,10 +13,14 @@ struct CaptionView: View {
     @ObservedObject var session: Session
     var pinWindow: (Bool) -> Void
     var resizeDictionary: (Bool) -> Void = { _ in }
+    var fitBelowVideo: (Bool) -> Void = { _ in }
     var preferencesStore = ReadingPreferences()
+    @State private var fitted = false
     @State private var revealed: UUID?
     @AppStorage("pin") private var pinned = true
-    @AppStorage("size") private var size = 1.0
+    @AppStorage(CaptionZoom.key) private var size = 1.0
+    @GestureState private var magnification = 1.0
+    private var zoom: Double { CaptionZoom.bounded(size * magnification) }
     @AppStorage("english") private var showEnglish = true
     @AppStorage("hanzi") private var showChinese = true
     @AppStorage("pinyin") private var showPinyin = true
@@ -38,12 +42,17 @@ struct CaptionView: View {
         let line = example ? previewLine : session.line
         let sidebar = preferencesStore.sidebar()
         let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue, english: showEnglish)
-        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar,
+        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar, zoom: zoom,
                          followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
             GeometryReader { bounds in
-                panel(line, study: study, selection: selection, compact: bounds.size.height < 355)
+                panel(line, study: study, selection: selection, bounds: bounds.size)
             }
         }
+        .simultaneousGesture(
+            MagnifyGesture()
+                .updating($magnification) { value, scale, _ in scale = value.magnification }
+                .onEnded { value in size = CaptionZoom.snapped(size * value.magnification) }
+        )
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
         // Anchor to the entire panel so the guide opens beside the dictionary and captions.
@@ -62,19 +71,19 @@ struct CaptionView: View {
     }
 
     private func panel(_ line: HistoryLine?, study: CaptionStudy?, selection: Binding<CaptionWord?>,
-                       compact: Bool) -> some View {
-        VStack(spacing: 0) {
-            header.frame(height: compact ? 34 : 44)
-            ModeBar()
+                       bounds: CGSize) -> some View {
+        let compact = bounds.height < 355
+        let strip = PanelLayout.inlineControls(bounds)
+        let controls = strip ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return VStack(spacing: 0) {
+            header(showZoom: bounds.width >= 550, strip: strip).frame(height: strip ? 40 : compact ? 34 : 44)
+            if !strip { ModeBar() }
             if let line {
-                CurrentCaption(line: line, scale: size * 0.88, study: study, selected: selection,
+                CurrentCaption(line: line, scale: zoom * 0.88, study: study, selected: selection, strip: strip,
                                revealed: $revealed, preview: example,
                                tracking: followWords && session.followingLive && session.phase == .live,
                                delete: session.delete)
                     .id(line.id)
-                if !example && (session.captionCount > 1 || session.phase == .live) {
-                    CaptionNavigationBar(session: session)
-                }
                 if let issue = session.issue {
                     HStack {
                         Text(issue).font(.callout).foregroundStyle(amber).lineLimit(2)
@@ -94,18 +103,29 @@ struct CaptionView: View {
             if let warning = session.warning {
                 Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
             }
-            if !session.active || (session.review.wholeSession && session.phase == .live) {
-                TranscriptControls(session: session)
+            controls {
+                if !example && line != nil && (session.captionCount > 1 || session.phase == .live) {
+                    CaptionNavigationBar(session: session)
+                        .frame(width: strip ? 280 : nil)
+                }
+                if !session.active || (session.review.wholeSession && session.phase == .live) {
+                    TranscriptControls(session: session, inline: strip)
+                        .frame(width: strip ? 216 : nil)
+                }
+                footer(compact: compact, strip: strip)
             }
-            footer(compact: compact)
+            .background(strip ? Color.black.opacity(0.10) : .clear)
+            .overlay(alignment: .top) {
+                if strip { Rectangle().fill(.white.opacity(0.10)).frame(height: 0.5) }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(session.exporting)
     }
 
-    private var headerTitle: String {
+    private func headerTitle(strip: Bool) -> String {
         if example { return "Preview" }
-        if preferencesStore.mode == .natural, showEnglish,
+        if (strip || preferencesStore.mode == .natural), preferencesStore.mode != .immersion, showEnglish,
            let source = session.line?.caption.englishTranslationSource {
             return "From \(source)"
         }
@@ -114,21 +134,23 @@ struct CaptionView: View {
         return "Current caption"
     }
 
-    private var header: some View {
-        HStack(spacing: 3) {
+    private func header(showZoom: Bool, strip: Bool) -> some View {
+        let title = headerTitle(strip: strip)
+        return HStack(spacing: 3) {
+            if strip { ModeBar(inline: true).frame(width: 284).padding(.trailing, 10) }
             Group {
                 if exportable && session.stoppedForInactivity {
                     Text(statusTitle).foregroundStyle(amber)
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        Label(headerTitle, systemImage: "captions.bubble").fixedSize()
-                        Text(headerTitle)
+                        Label(title, systemImage: "captions.bubble").fixedSize()
+                        Text(title)
                     }
                 }
             }
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
             .lineLimit(1).minimumScaleFactor(0.8)
-            if preferencesStore.mode == .natural, let line = session.line {
+            if strip || preferencesStore.mode == .natural, let line = session.line {
                 ViewThatFits(in: .horizontal) {
                     Text(line.timestamp, format: .dateTime.hour().minute().second())
                         .font(.system(size: 11)).monospacedDigit().foregroundStyle(muted)
@@ -138,6 +160,10 @@ struct CaptionView: View {
                 .layoutPriority(-1)
             }
             Spacer(minLength: 0)
+            if showZoom {
+                ZoomControls(size: $size).padding(.trailing, 5)
+                tool(fitIcon, fitTitle, fitted, action: toggleFit)
+            }
             if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
@@ -266,7 +292,7 @@ struct CaptionView: View {
         return ("Start listening", "Listen to all Mac playback. No microphone or screen images.")
     }
 
-    private func footer(compact: Bool) -> some View {
+    private func footer(compact: Bool, strip: Bool) -> some View {
         HStack(spacing: 8) {
             if exportable {
                 ExportButton(session: session)
@@ -300,17 +326,38 @@ struct CaptionView: View {
             .help(listeningAction.help)
         }
         .padding(.horizontal, 19).frame(height: compact ? 45 : 65)
-        .background(Color.black.opacity(0.10))
-        .overlay(alignment: .top) { Divider() }
+        .background(strip ? .clear : Color.black.opacity(0.10))
+        .overlay(alignment: .top) { if !strip { Divider() } }
+    }
+
+    private var fitTitle: String { fitted ? "Restore window" : "Fit below video" }
+    private var fitIcon: String { fitted ? "rectangle.expand.vertical" : "rectangle.bottomthird.inset.filled" }
+
+    private func toggleFit() {
+        settings = false
+        fitted.toggle()
+        fitBelowVideo(fitted)
     }
 
     private var preferences: some View {
+        ScrollView {
+            preferenceControls
+        }
+        .frame(width: 298, height: min(540, (NSScreen.main?.visibleFrame.height ?? 700) - 70))
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var preferenceControls: some View {
         VStack(alignment: .leading, spacing: 13) {
             Text("Reading settings").font(.headline)
             HStack {
-                Text("A").font(.caption)
-                Slider(value: $size, in: 0.7...1.5, step: 0.1).accessibilityLabel("Text size")
-                Text("A").font(.title2)
+                Text("Caption zoom")
+                Spacer()
+                ZoomControls(size: $size)
+            }
+            Slider(value: $size, in: CaptionZoom.range, step: 0.1).accessibilityLabel("Caption zoom")
+            Button(action: toggleFit) {
+                Label(fitTitle, systemImage: fitIcon).frame(maxWidth: .infinity)
             }
             if preferencesStore.mode == .immersion {
                 Text("Immersion shows Chinese and pinyin. Reveal English for one caption at a time.")
@@ -340,7 +387,7 @@ struct CaptionView: View {
             Text("Lantern hears all Mac playback. JSON exports include hidden English and alternative readings. Saved files stay until you delete them. Audio is never saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 218).padding(18).tint(amber)
+        .frame(width: 256).padding(18).tint(amber)
     }
 }
 
@@ -376,6 +423,7 @@ struct CaptionText: View {
     var highlight: CaptionWord? = nil
     @AppStorage(ReadingMode.preference) private var mode = ReadingMode.initial
     let order: String?
+    let mandarinColumn: CGFloat?
     @State private var preferOrder = false
 
     private func emphasized(_ text: String, _ span: NSRange?) -> Text {
@@ -389,30 +437,46 @@ struct CaptionText: View {
     @AppStorage("pinyin") private var showPinyin = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10 * scale) {
-            if showPinyin || mode == .immersion {
-                emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
-                    .foregroundStyle(amber).lineSpacing(3).textSelection(.enabled)
+        let hasMandarin = showPinyin || showChinese || mode == .immersion
+        let columns = mandarinColumn != nil && hasMandarin && (englishVisible || mode == .immersion)
+        let gap = (mandarinColumn == nil ? 10 : 4) * scale
+        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: gap))
+        return layout {
+            if hasMandarin {
+                VStack(alignment: .leading, spacing: gap) {
+                    if showPinyin || mode == .immersion {
+                        emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
+                            .foregroundStyle(amber).lineSpacing(3).textSelection(.enabled)
+                    }
+                    if showChinese || mode == .immersion {
+                        emphasized(caption.chinese, highlight?.characterRange).font(.system(size: 29 * scale, weight: .medium))
+                            .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: columns ? mandarinColumn : nil)
             }
-            if showChinese || mode == .immersion {
-                emphasized(caption.chinese, highlight?.characterRange).font(.system(size: 29 * scale, weight: .medium))
-                    .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
-            }
-            if englishVisible {
-                Text(caption.english).font(.system(size: 17 * scale))
-                    .foregroundStyle(Color(white: 0.79)).lineSpacing(2).textSelection(.enabled)
-            }
-            if mode == .learning && englishVisible {
-                StudyNote(caption: caption, scale: scale, order: order, preferOrder: $preferOrder)
-            } else if mode == .immersion {
-                Button {
-                    revealed = englishVisible ? nil : caption.id
-                } label: {
-                    Label(englishVisible ? "Hide English" : "Show English", systemImage: englishVisible ? "eye.slash" : "eye")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .foregroundStyle(mint).background(mint.opacity(0.1), in: Capsule())
-                }.buttonStyle(.plain)
+            if englishVisible || mode == .immersion {
+                VStack(alignment: .leading, spacing: gap) {
+                    if englishVisible {
+                        Text(caption.english).font(.system(size: max(12, 17 * scale)))
+                            .foregroundStyle(Color(white: 0.79)).lineSpacing(2).textSelection(.enabled)
+                    }
+                    if mode == .learning && englishVisible {
+                        StudyNote(caption: caption, scale: scale, order: order, preferOrder: $preferOrder)
+                    } else if mode == .immersion {
+                        Button {
+                            revealed = englishVisible ? nil : caption.id
+                        } label: {
+                            Label(englishVisible ? "Hide English" : "Show English", systemImage: englishVisible ? "eye.slash" : "eye")
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .foregroundStyle(mint).background(mint.opacity(0.1), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

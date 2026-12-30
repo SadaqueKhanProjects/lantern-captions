@@ -2,6 +2,12 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.15.0 (build 20)
+
+- Choose **Reading settings → Fit below video** to place Lantern along the bottom of the screen. Use **Restore window** to go back. Wide windows put the translation beside the Mandarin and pinyin.
+- Zoom captions from 70% to 150% with the **−** and **+** buttons, a trackpad pinch or **⌘−** and **⌘+**. Click the percentage or press **⌘0** to return to 100%.
+- Zooming and fitting keep your selected caption, dictionary and transcript. Long sentences wrap and scroll.
+
 ## 1.14.0 (build 19)
 
 - Click the **closed book** beside the pin in any reading mode to open **Mandarin essentials**.

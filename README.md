@@ -46,11 +46,18 @@ After replacing a locally signed app, the switch may refer to an earlier copy. I
 
 ### Fit below video
 
-Open **Reading settings** (the sliders) and choose **Fit below video**. Lantern moves to the bottom of the current display and keeps your chosen text size. Choose **Restore window** to return to the previous position and size. The video player stays where it is. If the panel covers part of the picture, resize the player above it.
+1. Play the video in a **window**. Leave native full screen first. Bring your player or browser to the front.
+2. In Lantern open **Reading settings → Fit below video** and choose the video window. The list uses app names and sizes in front-to-back order. On wide panels, the icon next to the zoom buttons also opens this picker.
+3. Choose **Fit below window** to use the space underneath. If you need more space, drag the player’s bottom edge up and refresh the list. Alternatively, **Allow window resizing…** opens the optional macOS Accessibility request. Once enabled, refresh and choose **Make room & fit** to shorten only that window.
+4. Use **Restore window** to return to the regular Lantern panel. Lantern also tries to undo its own resize when you restore or quit, provided the same player is still visible at the size and position Lantern set.
 
-<img src="docs/fit-below-video.png" width="960" alt="Wide Lantern preview at 100% zoom with the dictionary, Mandarin, pinyin and English side by side">
+<img src="docs/fit-below-video.png" width="960" alt="Lantern below a video with the dictionary at left, pinyin and Chinese in the middle, English at right and a single row of controls">
 
-On wide windows you can also use the bottom-bar icon next to the zoom controls. When there’s room for the controls in a single row, the caption and translation sit side by side. On narrower screens, hiding the dictionary can free up enough width. Long captions wrap and scroll.
+The strip follows the window’s lower edge. It keeps your zoom and wraps long sentences so you can scroll to the end. If the player takes the space back, Lantern steps behind it until there is room. Click Lantern in the Dock to reach the controls. **More controls** (the three dots) opens settings, the Mandarin guide, transcript options and export. Below 760 points wide, the sidebar button opens a temporary dictionary.
+
+**Place strip only** puts a movable strip at the bottom of Lantern’s display. Arrange the video above it yourself. This also works with players that enforce their own size. Automatic fitting needs a window at least 560 points wide. If a player accepts only part of a resize, you may need to adjust it manually.
+
+Choosing a window affects positioning only. Lantern continues to process all Mac playback locally. The picker uses window information without reading titles or capturing images. Manual placement and following a window that already has space need no Accessibility permission.
 
 | Caption zoom | With Lantern focused |
 | --- | --- |
@@ -268,4 +275,4 @@ To check live capture after granting access, play English dialogue, switch to Ko
 
 To check the guide, narrow the caption panel and open the closed book in each mode. Switch tabs while captions arrive. Check that the panel stays the same size and that an earlier caption stays selected during review. Close the guide with **Esc**, reopen it and verify that it returns to the same tab. In Immersion, closing the guide should leave the caption’s English hidden until you reveal it.
 
-To check zoom, start with the preview and select **Fit below video**. Try 70%, 100% and 150% in each reading mode, with the dictionary shown and hidden. Check that a long line scrolls to its end, and that a new one starts at the top. Hold a caption, zoom and return to live. Check **Restore window** and drag a side inward until the controls stack. The footer should remain above the Dock.
+To check zoom, start with the preview and select **Fit below video → Place strip only**. Try 70%, 100% and 150% in each reading mode, with the dictionary shown and hidden. Check that a long line scrolls to its end, and that a new one starts at the top. Hold a caption, zoom and return to live. Check **Restore window** and drag a side inward until the controls stack. The footer should remain above the Dock.

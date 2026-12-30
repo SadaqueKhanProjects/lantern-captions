@@ -44,6 +44,22 @@ After replacing a locally signed app, the switch may refer to an earlier copy. I
 5. Click **Stop** to finish a session. By default Lantern keeps just the last caption and its dictionary open for review.
 6. Click **New session** to start over. Once Lantern reaches **Listening**, the previous review clears even before the first new sentence. If you cancel during setup or the connection fails, the review stays available.
 
+### Fit below video
+
+Open **Reading settings** (the sliders) and choose **Fit below video**. Lantern moves to the bottom of the current display and keeps your chosen text size. Choose **Restore window** to return to the previous position and size. The video player stays where it is. If the panel covers part of the picture, resize the player above it.
+
+<img src="docs/fit-below-video.png" width="960" alt="Wide Lantern preview at 100% zoom with the dictionary, Mandarin, pinyin and English side by side">
+
+On wide windows you can also use the bottom-bar icon next to the zoom controls. When there’s room for the controls in a single row, the caption and translation sit side by side. On narrower screens, hiding the dictionary can free up enough width. Long captions wrap and scroll.
+
+| Caption zoom | With Lantern focused |
+| --- | --- |
+| Zoom out | ⌘− |
+| Zoom in | ⌘+ or ⌘= |
+| Return to 100% | ⌘0 |
+
+Click **−** or **+** in the toolbar or **Reading settings**, or pinch on the trackpad over Lantern. Click the percentage to reset. Lantern remembers zoom across launches. Zooming keeps your place in the dialogue and leaves the transcript unchanged.
+
 ### When the video pauses
 
 You can leave the current caption open and review earlier lines during a pause. Lantern measures audio from all Mac apps, so music or another video can keep the session active.
@@ -251,3 +267,5 @@ scripts/test-korean "$app/Contents/Resources"
 To check live capture after granting access, play English dialogue, switch to Korean, then Mandarin and back to English. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.
 
 To check the guide, narrow the caption panel and open the closed book in each mode. Switch tabs while captions arrive. Check that the panel stays the same size and that an earlier caption stays selected during review. Close the guide with **Esc**, reopen it and verify that it returns to the same tab. In Immersion, closing the guide should leave the caption’s English hidden until you reveal it.
+
+To check zoom, start with the preview and select **Fit below video**. Try 70%, 100% and 150% in each reading mode, with the dictionary shown and hidden. Check that a long line scrolls to its end, and that a new one starts at the top. Hold a caption, zoom and return to live. Check **Restore window** and drag a side inward until the controls stack. The footer should remain above the Dock.

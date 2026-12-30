@@ -2,6 +2,12 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.14.0 (build 19)
+
+- Click the **closed book** beside the pin in any reading mode to open **Mandarin essentials**.
+- Follow the four tone curves, see how a sentence fits together word by word, and review questions and particles with Chinese, pinyin and English examples.
+- Captions continue while the guide is open. You can return to the same topic until you quit Lantern. Close it with **×** or **Esc**.
+
 ## 1.13.0 (build 18)
 
 - Show **Waiting for audio** after 30 quiet seconds. After five minutes, **Standby** stops streaming silence to the recogniser and keeps your current caption visible.

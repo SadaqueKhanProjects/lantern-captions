@@ -23,6 +23,8 @@ struct CaptionView: View {
     @AppStorage("followWords") private var followWords = true
     @AppStorage("opacity") private var opacity = 0.97
     @State private var settings = false
+    @State private var showGuide = false
+    @State private var guideTopic = MandarinGuide.Topic.tones
     @State private var showProblem = false
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
@@ -44,6 +46,10 @@ struct CaptionView: View {
         }
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
+        // Anchor to the entire panel so the guide opens beside the dictionary and captions.
+        .popover(isPresented: $showGuide, arrowEdge: .trailing) {
+            MandarinGuide(topic: $guideTopic) { showGuide = false }
+        }
         .onAppear { pinWindow(pinned) }
         .onChange(of: preferencesStore.sidebar().wrappedValue) { _, value in resizeDictionary(value) }
         .onChange(of: preferencesStore.mode) { _, _ in revealed = nil }
@@ -114,7 +120,10 @@ struct CaptionView: View {
                 if exportable && session.stoppedForInactivity {
                     Text(statusTitle).foregroundStyle(amber)
                 } else {
-                    Label(headerTitle, systemImage: "captions.bubble")
+                    ViewThatFits(in: .horizontal) {
+                        Label(headerTitle, systemImage: "captions.bubble").fixedSize()
+                        Text(headerTitle)
+                    }
                 }
             }
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
@@ -150,6 +159,9 @@ struct CaptionView: View {
                     }
                 }
                 tool("trash", "Remove current caption from Lantern and future exports") { session.delete(id) }
+            }
+            tool("book.closed", "Mandarin essentials", showGuide) {
+                showGuide.toggle()
             }
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
                 pinned.toggle()

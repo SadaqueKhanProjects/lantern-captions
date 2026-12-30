@@ -73,6 +73,7 @@ When a language test fails, use [test_worker.py](../engine/tests/test_worker.py)
 ## Display and retention
 
 - [CaptionView](../Sources/CaptionView.swift) shows one line. [ReadingMode](../Sources/ReadingMode.swift) governs English visibility, reveal and clipboard behaviour. In Immersion a reveal belongs to one caption ID.
+- [MandarinGuide](../Sources/MandarinGuide.swift) contains static examples and pitch curves. CaptionView keeps the selected topic in window state so it survives a new line or a closed popover. The guide has no access to the listening session or transcript.
 - [DictionaryLayout](../Sources/DictionaryView.swift) owns the current lookup. [MandarinDictionary](../Sources/MandarinDictionary.swift) serialises tokenisation and SQLite access. [StudyGloss](../Sources/StudyGloss.swift) supplies context and word order. Ignore late results for replaced captions.
 - [NaturalWords](../Sources/NaturalWords.swift) groups each pair by its matched ranges, including punctuation. If alignment fails, show the original text. [NaturalCaption](../Sources/NaturalCaption.swift) steps through known words by syllable count and phrase duration. This is a cancellable reading guide after recognition. It never blocks the worker or controls audio.
 - [CaptionNavigationBar](../Sources/CaptionNavigationBar.swift) moves the session cursor. A nil cursor follows incoming captions. Clicking a word holds its caption ID. Timestamp ordering always uses the newest arrival. Copy, delete and flag act on the visible line.

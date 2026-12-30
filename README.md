@@ -63,6 +63,7 @@ Resume playback to wake Lantern automatically during standby or the silence coun
 
 | Control | Use |
 | --- | --- |
+| Closed book | Open [Mandarin essentials](#mandarin-essentials) without changing reading mode. |
 | Pin | Keep the window above the player. Enabled by default. |
 | Sliders | Adjust text size and background opacity. Hide English to test your recall, or hide characters to focus on pronunciation. |
 | Trash | Remove the current caption and its dictionary without stopping playback. |
@@ -99,6 +100,16 @@ Every mode uses the same conversational Mandarin. Choose a mode at the top of th
 Try the preview in **Learning**. “I'm running late” becomes **我快迟到了。** The **Literal meaning** is “I'm about to be late.” Click the arrows beside the label to see **Word order** instead, with a dot between each word and brackets for grammar notes. Here you’ll see **I · about to · be late · [change]**.
 
 Lantern has full English explanations for a selection of common expressions. For other lines, it shows a word-by-word reading from the offline dictionary when available. If you previously hid English or the sidebar, use the sliders or sidebar button to bring them back.
+
+## Mandarin essentials
+
+Click the **closed book** beside the pin in any reading mode. The guide works offline, even before you start listening. Open **Tones** to follow the pitch curves, or **Word order** to see a sentence lined up word by word. **Questions** shows how to ask and answer. **Particles** explains what small words like 了 and 吧 add to a line.
+
+<img src="docs/guide-tones.png" width="340" alt="Tones guide with pitch contours for mā, má, mǎ, mà and neutral ma"> <img src="docs/guide-order.png" width="340" alt="Word order guide matching each part of 我今天在家看书 to its role, pinyin and English meaning">
+
+Captions keep coming in while you read. If you’re reviewing a line, it stays selected. Close the guide with **×** or **Esc**. Lantern remembers your last topic until you quit.
+
+For more practice, see the [Education University of Hong Kong’s tone charts](https://corpus.eduhk.hk/mandarin_pronunciation/?page_id=33), the [Chinese Language Institute’s word order examples](https://studycli.org/learn-chinese/chinese-sentence-structure/) and [Oxford’s Mandarin grammar guide](https://www.ctcfl.ox.ac.uk/materials_lang-work_grammar-database_grammar-database/).
 
 ## Understand each word
 
@@ -238,3 +249,5 @@ scripts/test-korean "$app/Contents/Resources"
 ```
 
 To check live capture after granting access, play English dialogue, switch to Korean, then Mandarin and back to English. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.
+
+To check the guide, narrow the caption panel and open the closed book in each mode. Switch tabs while captions arrive. Check that the panel stays the same size and that an earlier caption stays selected during review. Close the guide with **Esc**, reopen it and verify that it returns to the same tab. In Immersion, closing the guide should leave the caption’s English hidden until you reveal it.

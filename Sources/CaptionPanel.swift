@@ -3,15 +3,19 @@ import AppKit
 final class CaptionPanel: NSPanel {
     private var dictionary = false
     private var previousFrame: CGRect?
-    private var area: CGRect { screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? frame }
-    private var titleHeight: CGFloat { frame.height - contentRect(forFrameRect: frame).height }
+    private var standardStyle: NSWindow.StyleMask?
+    override var canBecomeKey: Bool { true }
+    var area: CGRect { screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? frame }
+    var titleHeight: CGFloat { frame.height - contentRect(forFrameRect: frame).height }
 
     func allowedSize(_ proposed: CGSize) -> CGSize {
+        if previousFrame != nil { return proposed }
         let minimum = PanelLayout.minimumHeight(width: proposed.width, dictionary: dictionary)
         return CGSize(width: proposed.width, height: max(proposed.height, minimum + titleHeight))
     }
 
     func constrainAfterResize() {
+        guard previousFrame == nil else { return }
         // Dragging a side in can put the taller, stacked footer below the Dock.
         let safe = PanelLayout.constrained(frame, in: area, dictionary: dictionary, title: titleHeight)
         if safe != frame { setFrame(safe, display: true) }
@@ -23,25 +27,48 @@ final class CaptionPanel: NSPanel {
         var target = previousFrame ?? frame
         target.size.width += change
         target.origin.x -= change
-        contentMinSize = CGSize(width: PanelLayout.captionWidth + (visible ? PanelLayout.dictionaryWidth : 0),
-                                height: PanelLayout.stripHeight)
         if previousFrame != nil {
-            // Changing mode while fitted must also restore the correct sidebar width.
+            // Mode changes only affect the sidebar inside the fitted bounds.
             previousFrame = target
-            target = PanelLayout.fitted(in: area, dictionary: visible, title: titleHeight)
+            return
         }
-        setFrame(PanelLayout.constrained(target, in: area, dictionary: visible, title: titleHeight), display: true)
+        applyRegularSize(target, in: area)
     }
 
-    func fitBelowVideo(_ fit: Bool) {
-        if fit {
+    private func applyRegularSize(_ target: CGRect, in area: CGRect) {
+        contentMinSize = CGSize(width: PanelLayout.captionWidth + (dictionary ? PanelLayout.dictionaryWidth : 0),
+                                height: PanelLayout.stripHeight)
+        setFrame(PanelLayout.constrained(target, in: area, dictionary: dictionary, title: titleHeight), display: true)
+    }
+
+    func placeStrip(_ target: CGRect, paired: Bool = false) {
+        if previousFrame == nil {
             previousFrame = frame
-            setFrame(PanelLayout.fitted(in: area, dictionary: dictionary, title: titleHeight), display: true)
-        } else if let previousFrame {
-            self.previousFrame = nil
-            setFrame(PanelLayout.constrained(previousFrame, in: area, dictionary: dictionary, title: titleHeight),
-                     display: true)
+            if paired {
+                // The player determines the position and width. Remove the
+                // unused drag bar between the picture and the first line.
+                standardStyle = styleMask
+                styleMask.subtract([.titled, .resizable])
+                isMovable = false
+            }
+            contentMinSize = SubtitleLayout.minimum
         }
+        if frame != target { setFrame(target, display: true) }
+    }
+
+    func restoreWindow() {
+        guard let previousFrame else { return }
+        self.previousFrame = nil
+        if let standardStyle {
+            styleMask = standardStyle
+            self.standardStyle = nil
+            isMovable = true
+            isMovableByWindowBackground = true
+            title = "Lantern"
+        }
+        let screens = NSScreen.screens
+        let index = SubtitleLayout.display(for: previousFrame, in: screens.map(\.frame))
+        applyRegularSize(previousFrame, in: index.map { screens[$0].visibleFrame } ?? area)
     }
 
     // Handle keys only when this panel receives them. A global monitor would

@@ -13,9 +13,12 @@ struct CaptionView: View {
     @ObservedObject var session: Session
     var pinWindow: (Bool) -> Void
     var resizeDictionary: (Bool) -> Void = { _ in }
-    var fitBelowVideo: (Bool) -> Void = { _ in }
+    @ObservedObject var dock: SubtitleDock
     var preferencesStore = ReadingPreferences()
-    @State private var fitted = false
+    @State private var showPlacement = false
+    @State private var more = false
+    @State private var dictionaryPopup = false
+    private var fitted: Bool { dock.active }
     @State private var revealed: UUID?
     @AppStorage("pin") private var pinned = true
     @AppStorage(CaptionZoom.key) private var size = 1.0
@@ -41,13 +44,36 @@ struct CaptionView: View {
     var body: some View {
         let line = example ? previewLine : session.line
         let sidebar = preferencesStore.sidebar()
-        let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue, english: showEnglish)
-        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar, zoom: zoom,
-                         followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
-            GeometryReader { bounds in
-                panel(line, study: study, selection: selection, bounds: bounds.size)
+        let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue || dictionaryPopup, english: showEnglish)
+        GeometryReader { window in
+            // A temporary dictionary keeps narrow players readable without
+            // overwriting the user's normal sidebar preference.
+            let floating = fitted && window.size.width < 760
+            VStack(spacing: 0) {
+                DictionaryLayout(caption: lookup ? line?.caption : nil, visible: floating ? .constant(false) : sidebar,
+                                 popup: $dictionaryPopup, fitted: fitted, zoom: zoom,
+                                 followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
+                    GeometryReader { bounds in
+                        panel(line, study: study, selection: selection, bounds: bounds.size)
+                    }
+                }
+                if fitted {
+                    SubtitleControls(session: session, mode: preferencesStore.$mode, size: $size,
+                                     dictionary: floating ? $dictionaryPopup : sidebar, more: $more,
+                                     width: window.size.width, title: headerTitle(strip: true),
+                                     warning: dock.waiting, restore: toggleFit) {
+                        stripTools
+                    } action: {
+                        listenButton(small: true)
+                    }
+                }
             }
+            .onChange(of: floating) { _, _ in dictionaryPopup = false }
         }
+        .popover(isPresented: $showPlacement) {
+            VideoWindowPicker(dock: dock)
+        }
+        .onChange(of: fitted) { _, _ in showPlacement = false }
         .simultaneousGesture(
             MagnifyGesture()
                 .updating($magnification) { value, scale, _ in scale = value.magnification }
@@ -61,7 +87,10 @@ struct CaptionView: View {
         }
         .onAppear { pinWindow(pinned) }
         .onChange(of: preferencesStore.sidebar().wrappedValue) { _, value in resizeDictionary(value) }
-        .onChange(of: preferencesStore.mode) { _, _ in revealed = nil }
+        .onChange(of: preferencesStore.mode) { _, _ in
+            dictionaryPopup = false
+            revealed = nil
+        }
         .onChange(of: pinned) { _, value in pinWindow(value) }
         .onChange(of: line?.id) { _, _ in
             copyTask?.cancel()
@@ -73,18 +102,20 @@ struct CaptionView: View {
     private func panel(_ line: HistoryLine?, study: CaptionStudy?, selection: Binding<CaptionWord?>,
                        bounds: CGSize) -> some View {
         let compact = bounds.height < 355
-        let strip = PanelLayout.inlineControls(bounds)
+        let strip = fitted || PanelLayout.inlineControls(bounds)
         let controls = strip ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return VStack(spacing: 0) {
-            header(showZoom: bounds.width >= 550, strip: strip).frame(height: strip ? 40 : compact ? 34 : 44)
-            if !strip { ModeBar() }
+            if !fitted {
+                header(showZoom: bounds.width >= 550, strip: strip).frame(height: strip ? 40 : compact ? 34 : 44)
+                if !strip { ModeBar() }
+            }
             if let line {
                 CurrentCaption(line: line, scale: zoom * 0.88, study: study, selected: selection, strip: strip,
                                revealed: $revealed, preview: example,
                                tracking: followWords && session.followingLive && session.phase == .live,
                                delete: session.delete)
                     .id(line.id)
-                if let issue = session.issue {
+                if !fitted, let issue = session.issue {
                     HStack {
                         Text(issue).font(.callout).foregroundStyle(amber).lineLimit(2)
                         Button("Details") { showProblem = true }
@@ -100,23 +131,25 @@ struct CaptionView: View {
             } else {
                 waiting
             }
-            if let warning = session.warning {
-                Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
-            }
-            controls {
-                if !example && line != nil && (session.captionCount > 1 || session.phase == .live) {
-                    CaptionNavigationBar(session: session)
-                        .frame(width: strip ? 280 : nil)
+            if !fitted {
+                if let warning = session.warning {
+                    Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
                 }
-                if !session.active || (session.review.wholeSession && session.phase == .live) {
-                    TranscriptControls(session: session, inline: strip)
-                        .frame(width: strip ? 216 : nil)
+                controls {
+                    if !example && line != nil && (session.captionCount > 1 || session.phase == .live) {
+                        CaptionNavigationBar(session: session)
+                            .frame(width: strip ? 280 : nil)
+                    }
+                    if !session.active || (session.review.wholeSession && session.phase == .live) {
+                        TranscriptControls(session: session, inline: strip)
+                            .frame(width: strip ? 216 : nil)
+                    }
+                    footer(compact: compact, strip: strip)
                 }
-                footer(compact: compact, strip: strip)
-            }
-            .background(strip ? Color.black.opacity(0.10) : .clear)
-            .overlay(alignment: .top) {
-                if strip { Rectangle().fill(.white.opacity(0.10)).frame(height: 0.5) }
+                .background(strip ? Color.black.opacity(0.10) : .clear)
+                .overlay(alignment: .top) {
+                    if strip { Rectangle().fill(.white.opacity(0.10)).frame(height: 0.5) }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,7 +197,7 @@ struct CaptionView: View {
                 ZoomControls(size: $size).padding(.trailing, 5)
                 tool(fitIcon, fitTitle, fitted, action: toggleFit)
             }
-            if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
+            if !fitted && preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
             if let id = session.line?.id {
@@ -187,6 +220,7 @@ struct CaptionView: View {
                 tool("trash", "Remove current caption from Lantern and future exports") { session.delete(id) }
             }
             tool("book.closed", "Mandarin essentials", showGuide) {
+                more = false
                 showGuide.toggle()
             }
             tool(pinned ? "pin.fill" : "pin", pinned ? "Unpin window" : "Keep above video", pinned) {
@@ -308,22 +342,7 @@ struct CaptionView: View {
                 }.lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button {
-                session.toggle()
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: session.active ? "stop.fill" : "play.fill").font(.system(size: 11))
-                    Text(listeningAction.title).fixedSize()
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .padding(.horizontal, 14).frame(height: 35)
-                .foregroundStyle(session.active ? .white : Color(white: 0.09))
-                .background(session.active ? Color.white.opacity(0.12) : amber,
-                            in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(session.phase == .finishing)
-            .help(listeningAction.help)
+            listenButton(small: false)
         }
         .padding(.horizontal, 19).frame(height: compact ? 45 : 65)
         .background(strip ? .clear : Color.black.opacity(0.10))
@@ -335,8 +354,55 @@ struct CaptionView: View {
 
     private func toggleFit() {
         settings = false
-        fitted.toggle()
-        fitBelowVideo(fitted)
+        more = false
+        if fitted { dock.restore() }
+        else { showPlacement = true }
+    }
+
+    private func listenButton(small: Bool) -> some View {
+        Button {
+            session.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: session.active ? "stop.fill" : "play.fill").font(.system(size: 11))
+                Text(listeningAction.title).fixedSize()
+                    .font(.system(size: small ? 12 : 13, weight: .semibold))
+            }
+            .padding(.horizontal, small ? 10 : 14).frame(height: small ? 28 : 35)
+            .foregroundStyle(session.active ? .white : Color(white: 0.09))
+            .background(session.active ? Color.white.opacity(0.12) : amber,
+                        in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(session.phase == .finishing)
+        .help(listeningAction.help)
+    }
+
+    private var stripTools: some View {
+        VStack(spacing: 6) {
+            header(showZoom: false, strip: false).frame(height: 36)
+            if dock.waiting {
+                Text("Waiting for room below the video. Shorten the window or restore Lantern.")
+                    .foregroundStyle(amber).padding(.horizontal)
+            }
+            if let issue = session.issue { problem(issue).frame(height: 175) }
+            if let warning = session.warning { Text(warning).foregroundStyle(amber).padding(.horizontal) }
+            if !session.active || (session.review.wholeSession && session.phase == .live) {
+                TranscriptControls(session: session)
+            }
+            footer(compact: true, strip: false)
+            if dock.paired {
+                HStack {
+                    Button("Restore window", action: toggleFit)
+                    Spacer()
+                    Button("Minimize") { more = false; dock.panel?.miniaturize(nil) }
+                    Button("Quit Lantern") { NSApp.terminate(nil) }
+                }
+                .controlSize(.small).padding(.horizontal, 18).padding(.bottom, 6)
+            }
+        }
+        .padding(.vertical, 5)
+        .frame(width: 385)
     }
 
     private var preferences: some View {
@@ -444,7 +510,7 @@ struct CaptionText: View {
                              : AnyLayout(VStackLayout(alignment: .leading, spacing: gap))
         return layout {
             if hasMandarin {
-                VStack(alignment: .leading, spacing: gap) {
+                VStack(alignment: mandarinColumn == nil ? .leading : .center, spacing: gap) {
                     if showPinyin || mode == .immersion {
                         emphasized(caption.pinyin, highlight?.pinyinRange).font(.system(size: 25 * scale, weight: .medium, design: .rounded))
                             .foregroundStyle(amber).lineSpacing(3).textSelection(.enabled)
@@ -454,7 +520,8 @@ struct CaptionText: View {
                             .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(mandarinColumn == nil ? .leading : .center)
+                .frame(maxWidth: .infinity, alignment: mandarinColumn == nil ? .leading : .center)
                 .frame(width: columns ? mandarinColumn : nil)
             }
             if englishVisible || mode == .immersion {

@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = Session()
+    private let dock = SubtitleDock()
     private var panel: CaptionPanel!
     private let checkInPanel = CheckInPanel()
     private var checkInSubscription: AnyCancellable?
@@ -40,6 +41,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         panel = window
+        dock.panel = window
         window.title = "Lantern"
         window.delegate = self
         window.appearance = NSAppearance(named: .darkAqua)
@@ -53,12 +55,10 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.contentMinSize = NSSize(width: PanelLayout.captionWidth, height: PanelLayout.stripHeight)
         let view = CaptionView(session: session, pinWindow: { [weak self] pinned in
-            self?.panel.level = pinned ? .floating : .normal
+            self?.dock.pin(pinned)
         }, resizeDictionary: { [weak self] visible in
             self?.panel.setDictionary(visible)
-        }, fitBelowVideo: { [weak self] fit in
-            self?.panel.fitBelowVideo(fit)
-        })
+        }, dock: dock)
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
@@ -124,7 +124,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // Keep the user's regular panel geometry for the next launch.
-        panel?.fitBelowVideo(false)
+        dock.restore()
         session.clearHistory()
     }
 }

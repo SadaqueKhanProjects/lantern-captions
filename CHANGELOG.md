@@ -2,6 +2,13 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.16.0 (build 21)
+
+- Choose **Reading settings → Fit below video** and select a window. The subtitle strip follows the player’s lower edge and leaves the picture clear. Exit native full screen first.
+- Use existing space, drag the player’s lower edge up yourself or choose **Make room & fit** with optional Accessibility access. **Place strip only** lets you arrange both windows manually.
+- Keep your zoom, reading mode, dictionary and sentence navigation in a compact layout. Use **More controls** for settings and transcript tools. On narrow windows the dictionary opens on demand.
+- **Restore window** returns Lantern to its previous size. Lantern tries to undo its own resize when you restore or quit if the player hasn’t moved or changed size.
+
 ## 1.15.0 (build 20)
 
 - Choose **Reading settings → Fit below video** to place Lantern along the bottom of the screen. Use **Restore window** to go back. Wide windows put the translation beside the Mandarin and pinyin.

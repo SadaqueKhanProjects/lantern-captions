@@ -45,19 +45,17 @@ struct NaturalCaption: View {
 
     private func sentence(compact: Bool) -> some View {
         GeometryReader { bounds in
-            // Leave room for at least one whole pair above the definition.
-            let wordScale = min(scale, max(0.6, (bounds.size.height - 14) / 74))
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(spacing: compact ? 4 : 9) {
                         WordRows {
                             ForEach(guide.tokens) { token in
-                                pair(token, scale: wordScale).id(token.id)
+                                pair(token).id(token.id)
                             }
                         }
                         if let english {
                             Text(verbatim: english)
-                                .font(.system(size: 19 * scale, weight: .medium))
+                                .font(.system(size: max(12, 19 * scale), weight: .medium))
                                 .foregroundStyle(Color(white: 0.94))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
@@ -74,7 +72,7 @@ struct NaturalCaption: View {
         }
     }
 
-    private func pair(_ token: NaturalToken, scale: Double) -> some View {
+    private func pair(_ token: NaturalToken) -> some View {
         let active = focus?.id == token.id
         return Button {
             selected = token.word

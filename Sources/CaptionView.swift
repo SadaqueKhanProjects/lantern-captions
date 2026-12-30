@@ -16,7 +16,9 @@ struct CaptionView: View {
     var preferencesStore = ReadingPreferences()
     @State private var revealed: UUID?
     @AppStorage("pin") private var pinned = true
-    @AppStorage("size") private var size = 1.0
+    @AppStorage(CaptionZoom.key) private var size = 1.0
+    @GestureState private var magnification = 1.0
+    private var zoom: Double { CaptionZoom.bounded(size * magnification) }
     @AppStorage("english") private var showEnglish = true
     @AppStorage("hanzi") private var showChinese = true
     @AppStorage("pinyin") private var showPinyin = true
@@ -38,12 +40,17 @@ struct CaptionView: View {
         let line = example ? previewLine : session.line
         let sidebar = preferencesStore.sidebar()
         let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue, english: showEnglish)
-        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar,
+        DictionaryLayout(caption: lookup ? line?.caption : nil, visible: sidebar, zoom: zoom,
                          followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
             GeometryReader { bounds in
-                panel(line, study: study, selection: selection, compact: bounds.size.height < 355)
+                panel(line, study: study, selection: selection, bounds: bounds.size)
             }
         }
+        .simultaneousGesture(
+            MagnifyGesture()
+                .updating($magnification) { value, scale, _ in scale = value.magnification }
+                .onEnded { value in size = CaptionZoom.snapped(size * value.magnification) }
+        )
         .background(lanternBackground.opacity(opacity))
         .preferredColorScheme(.dark)
         // Anchor to the entire panel so the guide opens beside the dictionary and captions.
@@ -62,12 +69,13 @@ struct CaptionView: View {
     }
 
     private func panel(_ line: HistoryLine?, study: CaptionStudy?, selection: Binding<CaptionWord?>,
-                       compact: Bool) -> some View {
-        VStack(spacing: 0) {
-            header.frame(height: compact ? 34 : 44)
+                       bounds: CGSize) -> some View {
+        let compact = bounds.height < 355
+        return VStack(spacing: 0) {
+            header(showZoom: bounds.width >= 550).frame(height: compact ? 34 : 44)
             ModeBar()
             if let line {
-                CurrentCaption(line: line, scale: size * 0.88, study: study, selected: selection,
+                CurrentCaption(line: line, scale: zoom * 0.88, study: study, selected: selection,
                                revealed: $revealed, preview: example,
                                tracking: followWords && session.followingLive && session.phase == .live,
                                delete: session.delete)
@@ -114,7 +122,7 @@ struct CaptionView: View {
         return "Current caption"
     }
 
-    private var header: some View {
+    private func header(showZoom: Bool) -> some View {
         HStack(spacing: 3) {
             Group {
                 if exportable && session.stoppedForInactivity {
@@ -138,6 +146,9 @@ struct CaptionView: View {
                 .layoutPriority(-1)
             }
             Spacer(minLength: 0)
+            if showZoom {
+                ZoomControls(size: $size).padding(.trailing, 5)
+            }
             if preferencesStore.mode != .immersion && !preferencesStore.sidebar().wrappedValue {
                 tool("sidebar.left", "Show dictionary") { preferencesStore.sidebar().wrappedValue = true }
             }
@@ -308,10 +319,11 @@ struct CaptionView: View {
         VStack(alignment: .leading, spacing: 13) {
             Text("Reading settings").font(.headline)
             HStack {
-                Text("A").font(.caption)
-                Slider(value: $size, in: 0.7...1.5, step: 0.1).accessibilityLabel("Text size")
-                Text("A").font(.title2)
+                Text("Caption zoom")
+                Spacer()
+                ZoomControls(size: $size)
             }
+            Slider(value: $size, in: CaptionZoom.range, step: 0.1).accessibilityLabel("Caption zoom")
             if preferencesStore.mode == .immersion {
                 Text("Immersion shows Chinese and pinyin. Reveal English for one caption at a time.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -340,7 +352,7 @@ struct CaptionView: View {
             Text("Lantern hears all Mac playback. JSON exports include hidden English and alternative readings. Saved files stay until you delete them. Audio is never saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 218).padding(18).tint(amber)
+        .frame(width: 256).padding(18).tint(amber)
     }
 }
 
@@ -399,7 +411,7 @@ struct CaptionText: View {
                     .tracking(1.2).foregroundStyle(.white).lineSpacing(3).textSelection(.enabled)
             }
             if englishVisible {
-                Text(caption.english).font(.system(size: 17 * scale))
+                Text(caption.english).font(.system(size: max(12, 17 * scale)))
                     .foregroundStyle(Color(white: 0.79)).lineSpacing(2).textSelection(.enabled)
             }
             if mode == .learning && englishVisible {

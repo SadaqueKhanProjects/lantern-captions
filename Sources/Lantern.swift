@@ -36,7 +36,7 @@ final class Lantern: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // AppKit restores an existing LanternPanel frame after this first-run default.
         let height = min(420, max(290, screen.height - 64))
         let frame = NSRect(x: screen.maxX - 446, y: screen.midY - height / 2, width: 422, height: height)
-        let window = NSPanel(contentRect: frame,
+        let window = CaptionPanel(contentRect: frame,
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         panel = window

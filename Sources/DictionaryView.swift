@@ -7,6 +7,7 @@ let dictionaryWidth: CGFloat = 230
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
+    let zoom: Double
     let followingLive: Bool
     var hold: (UUID) -> Void
     @ViewBuilder var content: (CaptionStudy?, Binding<CaptionWord?>) -> Content
@@ -30,7 +31,7 @@ struct DictionaryLayout<Content: View>: View {
         HStack(spacing: 0) {
             if visible {
                 DictionaryView(hasCaption: caption != nil, study: current,
-                               visible: $visible, selected: selected)
+                               visible: $visible, selected: selected, zoom: zoom)
                     .id(caption?.id)
                     .frame(width: dictionaryWidth)
                     .background(Color.black.opacity(0.18))
@@ -60,7 +61,7 @@ private struct DictionaryView: View {
     @Binding var selected: CaptionWord?
     private var words: [CaptionWord]? { study?.words }
     @State private var hovered: Int?
-    @AppStorage("size") private var size = 1.0
+    let zoom: Double
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,7 +118,7 @@ private struct DictionaryView: View {
 
     private func row(_ word: CaptionWord) -> some View {
         let active = selected?.id == word.id
-        let scale = min(1.28, max(0.9, size))
+        let scale = min(1.28, max(0.9, zoom))
         return Button {
             selected = active ? nil : word
         } label: {

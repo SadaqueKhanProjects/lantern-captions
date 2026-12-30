@@ -13,7 +13,7 @@ swift_test SystemAudioTests Sources/SystemAudio.swift
 swift_test ListeningLimitTests Sources/ListeningLimit.swift Sources/PlaybackActivity.swift
 swift_test ReadingModeTests Sources/ReadingMode.swift
 swift_test CaptionZoomTests Sources/CaptionZoom.swift
-swift_test PanelLayoutTests Sources/PanelLayout.swift
+swift_test PanelLayoutTests Sources/PanelLayout.swift Sources/SubtitleLayout.swift Sources/PlayerWindows.swift
 swift_test TranscriptStoreTests Sources/TranscriptStore.swift
 # The async main loop can stall under Rosetta in unoptimised builds.
 # Match the app's -O for these two suites. Their preconditions stay active.

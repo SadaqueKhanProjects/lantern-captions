@@ -5,6 +5,8 @@ import SwiftUI
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
     @Binding var visible: Bool
+    @Binding var popup: Bool
+    let fitted: Bool
     let zoom: Double
     let followingLive: Bool
     var hold: (UUID) -> Void
@@ -31,7 +33,7 @@ struct DictionaryLayout<Content: View>: View {
                 GeometryReader { bounds in
                     DictionaryView(hasCaption: caption != nil, study: current,
                                    visible: $visible, selected: selected, zoom: zoom,
-                                   compact: bounds.size.height < PanelLayout.regularHeight)
+                                   compact: bounds.size.height < PanelLayout.regularHeight, header: !fitted)
                 }
                 .id(caption?.id)
                 .frame(width: PanelLayout.dictionaryWidth)
@@ -40,6 +42,11 @@ struct DictionaryLayout<Content: View>: View {
             }
             content(current, selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .popover(isPresented: $popup) {
+            DictionaryView(hasCaption: caption != nil, study: current, visible: $popup,
+                           selected: selected, zoom: zoom, compact: false)
+                .frame(width: 280, height: 300)
         }
         .task(id: caption?.id) {
             study = nil
@@ -64,20 +71,23 @@ private struct DictionaryView: View {
     @State private var hovered: Int?
     let zoom: Double
     let compact: Bool
+    var header = true
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "book").foregroundStyle(mint)
-                Text("Dictionary").font(.system(size: 14, weight: .semibold))
-                if let count = words?.count, count > 0 {
-                    Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(muted)
+            if header {
+                HStack(spacing: 8) {
+                    Image(systemName: "book").foregroundStyle(mint)
+                    Text("Dictionary").font(.system(size: 14, weight: .semibold))
+                    if let count = words?.count, count > 0 {
+                        Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(muted)
+                    }
+                    Spacer()
+                    tool("sidebar.left", "Hide dictionary") { visible = false }
                 }
-                Spacer()
-                tool("sidebar.left", "Hide dictionary") { visible = false }
+                .frame(height: compact ? 38 : 48).padding(.leading, 16).padding(.trailing, 10)
+                Divider()
             }
-            .frame(height: compact ? 38 : 48).padding(.leading, 16).padding(.trailing, 10)
-            Divider()
             if !hasCaption {
                 hint("Word meanings will appear here with the caption.")
             } else if study != nil && words == nil {

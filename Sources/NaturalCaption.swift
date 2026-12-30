@@ -6,6 +6,7 @@ struct NaturalCaption: View {
     let guide: NaturalWords
     @Binding var selected: CaptionWord?
     let tracking: Bool
+    let strip: Bool
     let scale: Double
     let showPinyin: Bool
     let showChinese: Bool
@@ -20,9 +21,19 @@ struct NaturalCaption: View {
     var body: some View {
         GeometryReader { bounds in
             let compact = bounds.size.height < 150
-            VStack(spacing: 0) {
+            let layout = strip ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
                 sentence(compact: compact)
-                if english != nil, let focus {
+                if strip, let english {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            translation(english)
+                            if let focus { definition(focus, compact: compact) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                    }
+                    .frame(width: bounds.size.width * 0.38)
+                } else if english != nil, let focus {
                     definition(focus, compact: compact)
                 }
             }
@@ -53,13 +64,7 @@ struct NaturalCaption: View {
                                 pair(token).id(token.id)
                             }
                         }
-                        if let english {
-                            Text(verbatim: english)
-                                .font(.system(size: max(12, 19 * scale), weight: .medium))
-                                .foregroundStyle(Color(white: 0.94))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        }
+                        if !strip, let english { translation(english) }
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, compact ? 10 : 17).padding(.vertical, compact ? 2 : 8)
@@ -70,6 +75,15 @@ struct NaturalCaption: View {
                 }
             }
         }
+    }
+
+    private func translation(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: max(12, 19 * scale), weight: .medium))
+            .foregroundStyle(Color(white: 0.94))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 
     private func pair(_ token: NaturalToken) -> some View {
@@ -113,7 +127,7 @@ struct NaturalCaption: View {
                 + Text(verbatim: "  —  " + meaning).foregroundColor(Color(white: 0.86)))
             .font(.system(size: compact ? 14 : max(13, 16 * scale)))
             .multilineTextAlignment(.center)
-            .lineLimit(compact ? 1 : 2).fixedSize(horizontal: false, vertical: true)
+            .lineLimit(strip ? nil : compact ? 1 : 2).fixedSize(horizontal: false, vertical: true)
             .help(meaning)
             .textSelection(.enabled)
             .padding(.horizontal, 16).padding(.vertical, compact ? 4 : 7)

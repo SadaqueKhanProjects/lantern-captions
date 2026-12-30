@@ -40,7 +40,14 @@ final class SubtitleDock: ObservableObject {
         busy = true
         defer { busy = false }
         message = nil
-        guard PlayerWindows.current(choice) == choice, plan(choice) == confirmed else {
+        // A browser can expose its first window before its Accessibility
+        // service is usable. Only wait during launch, then recheck the plan.
+        if case .shorten = confirmed,
+           let launch = NSRunningApplication(processIdentifier: choice.pid)?.launchDate {
+            let remaining = 2 + launch.timeIntervalSinceNow
+            if remaining > 0 { try? await Task.sleep(for: .seconds(min(2, remaining))) }
+        }
+        guard !Task.isCancelled, PlayerWindows.current(choice) == choice, plan(choice) == confirmed else {
             message = "The window changed. Refresh and select it again."
             return
         }
@@ -49,9 +56,15 @@ final class SubtitleDock: ObservableObject {
                 message = "Couldn’t resize this window. Drag its bottom edge up, then refresh."
                 return
             }
-            adjustment = PlayerAdjustment(original: choice, height: height)
-            // Some players apply AXSize asynchronously or enforce a minimum.
-            try? await Task.sleep(for: .milliseconds(250))
+            let change = PlayerAdjustment(original: choice, height: height)
+            adjustment = change
+            // Chrome can acknowledge AXSize before the new frame reaches
+            // Quartz during startup. Retry only the read, never the write.
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard adjustment != nil else { return }
+                if let actual = PlayerWindows.current(choice), change.matches(actual) { break }
+            }
         }
         guard let actual = PlayerWindows.current(choice), case .place(let frame) = plan(actual) else {
             undoAdjustment()

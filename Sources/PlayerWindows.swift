@@ -45,7 +45,7 @@ struct PlayerAdjustment {
                   let number = row[kCGWindowNumber as String] as? CGWindowID,
                   let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
                   let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
-                  let name = app.localizedName,
+                  app.isFinishedLaunching, let name = app.localizedName,
                   let bounds = row[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), !rect.isEmpty
             else { return nil }

@@ -14,6 +14,7 @@ struct VideoWindowPicker: View {
                 Label("Fit below video", systemImage: "rectangle.bottomthird.inset.filled")
                     .font(.headline)
                 Spacer()
+                if dock.busy { ProgressView().controlSize(.small) }
                 tool("arrow.clockwise", "Refresh windows", action: refresh)
                 tool("xmark", "Close", action: { dismiss() })
             }

@@ -61,6 +61,23 @@ class SelectionTests(unittest.TestCase):
         candidates.scores[1] = -0.8
         self.assertEqual(english_candidate(candidates, source="내일 6시에 갈까요?"), "I'll go.")
 
+    def test_a_specific_night_is_not_replaced_by_a_less_precise_day(self):
+        for source in ("我昨晚走了。", "어제 밤에 떠났어요."):
+            candidates = result("I left last night.", "I left yesterday.")
+            self.assertEqual(english_candidate(candidates, source=source), "I left last night.")
+
+    def test_an_alternative_must_not_lose_a_number_or_reverse_a_negative(self):
+        for source, first, other in [
+            ("No buses tomorrow.", "没车。", "明天有车。"),
+            ("I paid 1,000 yuan.", "我付了1000元。", "我付了钱。"),
+            ("I paid 30 yuan.", "我付了20元。", "我付了钱。"),
+        ]:
+            model = Mock()
+            model.translate_batch.return_value = [result(first, other, scores=[-0.2, -0.22])]
+            self.assertEqual(translate(source, Mock(), model, refine=False), (first, None))
+        english = result("I can't go.", "I can go tomorrow.")
+        self.assertEqual(english_candidate(english, source="내일 못 가요."), "I can't go.")
+
     def test_prefer_intact_mandarin_beams_before_using_more_time(self):
         for source, first, better in [
             ("I can't come tomorrow.", "我明天能来。", "我明天不能来。"),

@@ -76,7 +76,7 @@ def spoken_rendering(sentence, result):
     # can preserve a missing fact without running an extra translator.
     if _lost_detail(sentence, text):
         alternatives = [pair for pair in choices if pair[1] >= score - 0.15
-                        and all(rank(pair)[:2]) and not _lost_detail(sentence, pair[0])]
+                        and all(rank(pair)[:2]) and _valid_repair(sentence, pair[0])]
         if alternatives:
             text = max(alternatives, key=rank)[0]
     if _broken(text):
@@ -126,10 +126,14 @@ _RELIGIOUS_CONTEXT = re.compile(
 )
 
 
+def english_negative(text):
+    return bool(_NEGATIVE.search(text))
+
+
 def _retry_candidate(sentence, text):
     # Skip retries for explicit digits and common English negatives.
     return (_LITURGICAL.search(text) and re.search(r"\w\.$", sentence)
-            and not re.search(r"\d", sentence) and not _NEGATIVE.search(sentence))
+            and not re.search(r"\d", sentence) and not english_negative(sentence))
 
 
 def _translate_batch(sentences, tokenizer, translator, width):
@@ -161,6 +165,11 @@ def _broken(text):
             or bool(re.search(r"[�⁇]|<unk>|<2(?:en|zh)>|[가-힣]", text)))
 
 
+def figures(text):
+    """Compare Arabic numerals without treating grouping commas as extra values."""
+    return re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))
+
+
 def _lost_detail(sentence, text):
     if not _COMPOUND_DAY.search(sentence):
         if any(en.search(sentence) and not zh.search(text) for en, zh in _TIME_WORDS):
@@ -169,8 +178,8 @@ def _lost_detail(sentence, text):
         return True
     # Chinese number words need not use Arabic digits. Only treat explicit
     # conflicting figures as a fault, not every change in representation.
-    source = re.findall(r"\d+", sentence)
-    target = re.findall(r"\d+", text)
+    source = figures(sentence)
+    target = figures(text)
     return bool(source and target and source != target)
 
 
@@ -193,9 +202,9 @@ def _valid_repair(sentence, text):
         return False
     if _COMPOUND_DAY.search(sentence):
         return False
-    if _NEGATIVE.search(sentence) and not _NEGATIVE_ZH.search(text):
+    if english_negative(sentence) and not _NEGATIVE_ZH.search(text):
         return False
-    return re.findall(r"\d+", sentence) == re.findall(r"\d+", text)
+    return figures(sentence) == figures(text)
 
 
 @dataclass(frozen=True)

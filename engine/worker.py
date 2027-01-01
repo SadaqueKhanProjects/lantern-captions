@@ -41,13 +41,13 @@ import numpy as np
 if __package__:
     from . import korean, mandarin
     from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
-    from .rendering import TranslationPart, join_tokens, to_pinyin, translate
+    from .rendering import TranslationPart, english_negative, figures, join_tokens, to_pinyin, translate
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import korean
     import mandarin
     from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
-    from rendering import TranslationPart, join_tokens, to_pinyin, translate
+    from rendering import TranslationPart, english_negative, figures, join_tokens, to_pinyin, translate
 
 REFINE_LAG = 1.4
 MAX_LAG = 2.5
@@ -241,12 +241,17 @@ def _matches_source(source, line):
     """Prefer a close English alternative that preserves explicit cues."""
     if source.endswith(("?", "？")) and not line.endswith("?"):
         return False
-    for markers, expected in ((("내일", "明天", "明早", "明晚"), "tomorrow"),
-                              (("어제", "昨天", "昨晚", "昨早"), "yesterday")):
-        if any(marker in source for marker in markers) and expected not in line.lower():
-            return False
-    digits = re.findall(r"\d+", source)
-    return not digits or digits == re.findall(r"\d+", line)
+    lower = line.lower()
+    if any(word in source for word in ("내일", "明天", "明早", "明晚")) and "tomorrow" not in lower:
+        return False
+    # Last night is a more specific rendering of 昨晚 than yesterday.
+    night = any(word in source for word in ("昨晚", "昨天晚上", "어젯밤", "어제 밤"))
+    if night and "last night" not in lower and "yesterday evening" not in lower:
+        return False
+    if not night and any(word in source for word in ("어제", "昨天", "昨早")) and "yesterday" not in lower:
+        return False
+    digits = figures(source)
+    return not digits or digits == figures(line)
 
 
 def english_candidate(result, tokenizer=None, *, source=""):
@@ -266,7 +271,9 @@ def english_candidate(result, tokenizer=None, *, source=""):
                 if not source or not scores:
                     return first
                 floor = scores[index] - 0.15
-            if scores[index] >= floor and _matches_source(source, line):
+            if (scores[index] >= floor and _matches_source(source, line)
+                    and english_negative(first) == english_negative(line)
+                    and (not figures(first) or figures(first) == figures(line) or figures(source))):
                 return line
     return first
 

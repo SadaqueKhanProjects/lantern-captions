@@ -44,6 +44,20 @@ def turns(text):
     return parts if 1 < len(parts) <= 3 else [text]
 
 
+def translation_parts(text):
+    """Let the model keep short asides with their punctuated sentences."""
+    parts = turns(text)
+    if len(parts) == 1 or not re.search(r"[。？！!?].+", text):
+        return parts
+    # A name, interjection or qualifier loses its referent in isolation.
+    # Keep an actual question and answer separate, especially a denial.
+    if len(parts) == 2 and QUESTION.search(parts[0].rstrip(TRIM)):
+        return parts
+    if any(len(part.strip(TRIM)) <= 4 for part in parts[1:]):
+        return [text]
+    return parts
+
+
 def short_reply(current, previous):
     """Resolve a few ambiguous replies only after a matching question."""
     question = previous.rstrip(TRIM)

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call
 
-from engine.mandarin import clarify_titles, model_input, short_reply, turns
+from engine.mandarin import clarify_titles, model_input, short_reply, translation_parts, turns
 from engine.worker import MandarinSpeech
 
 
@@ -57,6 +57,12 @@ class DialogueTests(unittest.TestCase):
     def test_descriptions_do_not_introduce_a_companion(self):
         self.assertEqual(model_input("她去了车站一个女的头发很长", ""), "她去了车站，一个女的，头发很长")
         self.assertEqual(model_input("她看到一个女的头发很长", ""), "她看到一个女的头发很长")
+
+    def test_short_punctuated_asides_keep_their_sentence(self):
+        for text in ("坐好。小明。", "我不明白。为什么？", "天亮了。没错。我们该回去了。"):
+            self.assertEqual(translation_parts(text), [text])
+        self.assertEqual(translation_parts("票买了吗？没有"), ["票买了吗？", "没有"])
+        self.assertEqual(translation_parts("明天去吗？我不去"), ["明天去吗？", "我不去"])
 
     def test_leave_ambiguous_boundaries_alone(self):
         for text in ("你有没有伞", "他走了以后", "你干吗跑这么快", "医生用了止痛的吗啡",

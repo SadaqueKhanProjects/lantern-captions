@@ -54,8 +54,8 @@ CONTEXT_GAP = 2.0
 
 
 def context_gap(language):
-    # Korean and Mandarin carry only a language hint across a speaker's
-    # pause. Keep the shorter lifetime for English words and prompts.
+    # Mandarin's one-turn translation context expires with its language
+    # hint. English recognition prompts have a shorter lifetime.
     return 3.0 if language in ("ko", "zh") else CONTEXT_GAP
 
 
@@ -316,7 +316,7 @@ class MandarinSpeech:
 
     def gloss(self, chinese, previous, width):
         """Decode the current turns in one batch. Never wait for future audio."""
-        parts = mandarin.turns(chinese) if width > 1 else [chinese]
+        parts = mandarin.translation_parts(chinese) if width > 1 else [chinese]
         last_caption = previous
         lines, inputs, pending = [], [], []
         for part in parts:

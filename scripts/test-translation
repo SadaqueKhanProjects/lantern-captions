@@ -13,9 +13,12 @@ import re
 import sys
 
 sys.path[:0] = [str(Path.cwd()), str(Path("packages").resolve())]
-from worker import Models
+from worker import Models, Reading, to_pinyin
+from unittest.mock import Mock
+import numpy as np
 
-speech = Models(Path("models")).mandarin
+model = Models(Path("models"))
+speech = model.mandarin
 named = speech.gloss("张教授今天不来了。", "", 3)
 ordinary = speech.gloss("我今天想喝茶。", "", 3)
 repair = speech.repair_chinese(["We have time tomorrow."])[0]
@@ -23,5 +26,17 @@ assert named and re.search(r"Professor Zhang", named, re.I), named
 assert re.search(r"won['’]t|not|isn['’]t", named, re.I), named
 assert ordinary and "tea" in ordinary.lower(), ordinary
 assert repair and "明天" in repair and "时间" in repair, repair
-print("Packaged Mandarin model routing and bilingual repair passed.")
+# The two translators must agree on the order of independent clauses.
+assert speech.gloss("张教授今天不来了。我今天想喝茶。", "", 3) == named + " " + ordinary
+
+# Keep recognition fixed while exercising both real downstream translators.
+model.detect = Mock(return_value=("ko", None))
+text = "잘 먹었습니다. 오늘은 집에 가고 싶어요."
+model.korean.decoder.decode = Mock(return_value=[Reading(text, -0.18)])
+line = model.caption(np.zeros(16000, dtype=np.float32), continuous=False, can_refine=lambda: True)
+assert line and line["sourceText"] == text, line
+assert line["english"].startswith("Thanks for the meal.") and "home" in line["english"].lower(), line
+assert line["chinese"].startswith("谢谢招待。") and "家" in line["chinese"], line
+assert line["pinyin"] == to_pinyin(line["chinese"]) and line["literal"] is None
+print("Packaged translation routing, bilingual repair and mixed captions passed.")
 PY

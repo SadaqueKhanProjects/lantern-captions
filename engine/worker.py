@@ -434,6 +434,8 @@ class MandarinSpeech:
 
 
 class Models:
+    _preview = None
+
     def __init__(self, root):
         import onnxruntime
         onnxruntime.disable_telemetry_events()
@@ -479,11 +481,31 @@ class Models:
             model_file=str(translation / "sentencepiece.model")
         )
 
-    def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
+    def _first_window(self, audio):
         whisper = self.multilingual
         features = speech_features(whisper, audio)
         encoded = whisper.encode(pad_features(features, 800))
         scores = dict(whisper.model.detect_language(encoded)[0])
+        return features, encoded, scores
+
+    def discard_preview(self):
+        self._preview = None
+
+    def prepare(self, audio):
+        # No language decision, context update or output before confirmation.
+        self.discard_preview()
+        try:
+            self._preview = audio, self._first_window(audio)
+        except (RuntimeError, ValueError):
+            pass  # Optional. A confirmed phrase still uses the normal path.
+
+    def detect(self, audio, previous, *, trace=None, can_refine=lambda: False):
+        whisper = self.multilingual
+        cached, self._preview = self._preview, None
+        if cached is not None and np.array_equal(audio, cached[0]):
+            features, encoded, scores = cached[1]
+        else:
+            features, encoded, scores = self._first_window(audio)
         seconds = len(audio) / RATE
         language = input_language(scores, previous, seconds)
         # Noise can skew the short window towards the wrong language. If
@@ -613,6 +635,48 @@ def feed(source, pending, eof):
         pending.put(None)
 
 
+class LiveQueue(queue.Queue):
+    """Two confirmed phrases plus one opportunistic job for an idle decoder.
+
+    Only the consumer's blocking get can run preparation. The reader's
+    eviction, lookahead and refinement checks see only confirmed phrases.
+    """
+
+    def __init__(self, eof, prepare):
+        super().__init__(maxsize=2)
+        self.eof = eof
+        self.prepare = prepare
+        self._waiting = False
+        self._preview = None
+
+    def offer(self, samples):
+        # Use the queue's own condition so going idle and waking up cannot
+        # race a confirmed phrase. Previews never occupy a queue slot.
+        with self.not_empty:
+            if self._waiting and not self._qsize() and not self.eof.is_set():
+                self._preview = samples
+                self.not_empty.notify()
+
+    def get(self, block=True, timeout=None):
+        if not block or timeout is not None:
+            return super().get(block, timeout)
+        while True:
+            with self.not_empty:
+                self._waiting = True
+                try:
+                    self.not_empty.wait_for(lambda: self._qsize() or self._preview is not None)
+                finally:
+                    self._waiting = False
+                samples, self._preview = self._preview, None
+                if self._qsize():
+                    item = self._get()
+                    self.not_full.notify()
+                    return item
+            # The reader can still enqueue audio while inference runs.
+            if not self.eof.is_set():
+                self.prepare(samples)
+
+
 def live_phrases(pending, eof):
     """Combine adjacent queued speech under load without waiting for more audio."""
     buffered = None
@@ -649,9 +713,9 @@ def live_phrases(pending, eof):
 
 
 def run(models, fd):
-    pending = queue.Queue(maxsize=2)
     eof = threading.Event()
-    source = phrases(pcm_blocks(fd, eof), models.vad)
+    pending = LiveQueue(eof, models.prepare)
+    source = phrases(pcm_blocks(fd, eof), models.vad, on_pause=pending.offer)
     threading.Thread(target=feed, args=(source, pending, eof), daemon=True).start()
     emit("ready")
     last_warning = -float("inf")
@@ -666,6 +730,7 @@ def run(models, fd):
             emit("warning", message="Skipped older audio to catch up with playback.")
             last_warning = now
         if stale:
+            models.discard_preview()
             previous_end = None
             continue
 
@@ -690,6 +755,8 @@ def run(models, fd):
             emit("caption", **caption, lagMs=round(previous_lag * 1000),
                  mergedPhrases=last - index + 1,
                  speechDurationMs=round(max(0, phrase.ended - phrase.started) * 1000))
+
+    models.discard_preview()
 
 
 if __name__ == "__main__":

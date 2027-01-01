@@ -48,6 +48,11 @@ private final class Events {
                 "english": line.english, "chinese": line.chinese, "pinyin": line.pinyin,
                 "lagMs": line.lagMs, "sourceLanguage": line.sourceLanguage ?? "unknown"
             ]
+            // Keep raw recognition separate from the visible English gloss.
+            data["sourceText"] = line.sourceText
+            data["recognizer"] = line.recognizer
+            data["speechDurationMs"] = line.speechDurationMs
+            data["mergedPhrases"] = line.mergedPhrases
             if let literal = line.literal { data["literal"] = literal }
             log("caption", data)
         case .finished:

@@ -916,13 +916,14 @@ class StreamTests(unittest.TestCase):
         items = [(i, Phrase(np.ones(RATE), end - 1, end))
                  for i, end in [(0, 1), (1, 2), (3, 3), (4, 10), (5, 11), (6, 14), (7, 15)]]
         pending.get.side_effect = items + [None]
-        with patch("engine.worker.queue.Queue", return_value=pending), \
+        with patch("engine.worker.LiveQueue", return_value=pending), \
                 patch("engine.worker.threading.Thread"), patch("engine.worker.emit") as emit, \
                 patch("engine.worker.monotonic", side_effect=[1, 1, 2, 2, 3, 3, 10, 10, 14, 14, 15, 15]):
             run(models, 0)
         self.assertEqual([c.kwargs["continuous"] for c in models.caption.call_args_list],
                          [False, True, False, False, False, False])
         self.assertEqual(sum(c.args[0] == "warning" for c in emit.call_args_list), 2)
+        self.assertEqual(models.discard_preview.call_count, 2)  # Stale phrase and shutdown.
 
     def test_slow_caption_limits_only_optional_work_until_caught_up_or_reset(self):
         models = Mock()

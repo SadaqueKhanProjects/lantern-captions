@@ -219,6 +219,8 @@ The build fetches a checksum-pinned dictionary once and caches it under `.build`
 
 See the [Mandarin input evaluation](docs/mandarin-evaluation.md) and [video test results](docs/speech-evaluation.md) for English and South Korean speech at different speeds and noise levels. The tests measure speech recognition, caption timing and whether the Mandarin keeps the original meaning.
 
+Lantern can begin checking the language during a possible pause. If speech continues, it checks the complete phrase before showing the caption. See [playback speed and accuracy](docs/playback-speed.md) for how to compare two builds.
+
 Lantern waits for a short pause. During continuous speech it looks for a quieter boundary within a window of about 4.35 seconds. Recognition and translation add time after that. Captions follow playback in short phrases and do not use a player's exact timestamps. Under sustained load, the worker can skip old audio to catch up and display a warning.
 
 For Mandarin speech, Lantern normally uses the local X-ASR recogniser, including when finishing the last phrase. If a live backlog builds up, it can reuse the multilingual detector’s audio features with Whisper instead. In both cases the recognised words go straight to pinyin and the dictionary. The English translation is generated separately. Homophones such as 他 and 她 can be indistinguishable in speech, and names, split sentences or prices can be mistranslated.

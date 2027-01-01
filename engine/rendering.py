@@ -75,6 +75,10 @@ def spoken_rendering(sentence, result):
 # These idioms often occur inside a longer sentence. Keep its subject, tense,
 # modifiers and object for the model. Never change the verbatim English caption.
 _IDIOMS = [
+    # In a decision frame, sleeping on something means postponing a choice.
+    # A bare "sleep on it" could also refer to a bed.
+    (re.compile(r"\b(if i were you,? i'd|i(?:'ll| will| should| might) need to|we should probably) "
+                r"sleep on it(?=[.!?,]|$)", re.I), r"\1 think it over"),
     (re.compile(r"\b(am|is|are|was|were|be|been|felt|'s|'m|'re) (?:over the moon|on cloud nine)"
                 r"(?= (?:when|about|that|because|after)\b)", re.I), r"\1 extremely happy"),
     (re.compile(r"\b(spill|spills|spilled|spilt|spilling) the beans(?= about\b)", re.I),
@@ -96,7 +100,7 @@ def model_input(sentence):
 
 # The offline model occasionally gives ordinary conversation a liturgical
 # reading. Do not penalise a speaker actually discussing these subjects.
-_LITURGICAL = re.compile(r"奉请|世尊|金刚经|最上善根|亦修习|修行修习")
+_LITURGICAL = re.compile(r"奉请|世尊|金刚经|最上善根|亦修习|修行修习|发菩提心")
 _RELIGIOUS_CONTEXT = re.compile(
     r"\b(?:buddh\w*|religio\w*|pray\w*|monks?|temples?|sutras?|scriptures?|meditat\w*|dharma|rituals?|worship\w*)\b",
     re.I,
@@ -117,7 +121,40 @@ def _translate_batch(sentences, tokenizer, translator, width):
     )
 
 
-def translate(english, tokenizer, translator, previous="", *, refine=True, can_retry=lambda: True):
+# For an English line that came from Korean, an extra translation can
+# compound an earlier error. Only retry on specific, observable defects.
+_COMPOUND_DAY = re.compile(r"\b(?:after tomorrow|before yesterday)\b", re.I)
+_TIME_WORDS = (
+    (re.compile(r"\btomorrow\b", re.I), re.compile("明天|明日|明[早晚]|第二天|次日")),
+    (re.compile(r"\byesterday\b", re.I), re.compile("昨天|昨日|昨[早晚]|前一天")),
+)
+_NEGATIVE = re.compile(r"n['’]t\b|\b(?:no|none|not|never|without)\b", re.I)
+
+
+def _needs_repair(sentence, text):
+    words = re.findall("[a-z]+", sentence.lower())
+    # Exclude isolated names, abbreviations and brands.
+    echo = len(words) >= 3 and words == re.findall("[a-z]+", text.lower())
+    if _COMPOUND_DAY.search(sentence):
+        return False  # These correspond to 后天 and 前天.
+    lost_time = any(en.search(sentence) and not zh.search(text) for en, zh in _TIME_WORDS)
+    return echo or lost_time or _retry_candidate(sentence, text)
+
+
+def _valid_repair(sentence, text):
+    if (not text or not re.search("[一-鿿]{2}", text)
+            or re.search(r"[�⁇…]|<unk>|<2(?:en|zh)>|[가-힣]", text)):
+        return False
+    if _LITURGICAL.search(text) or _needs_repair(sentence, text):
+        return False
+    if _COMPOUND_DAY.search(sentence):
+        return False
+    if _NEGATIVE.search(sentence) and not re.search("不|没|别|无|勿|未", text):
+        return False
+    return re.findall(r"\d+", sentence) == re.findall(r"\d+", text)
+
+
+def translate(english, tokenizer, translator, previous="", *, refine=True, can_retry=lambda: True, repair=None):
     # Keep titles like "Mr. Li" together. Batch only sentences that need
     # the model, preserving spoken order alongside known replies.
     sentences = re.split(r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])""", english)
@@ -147,18 +184,19 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
     parts = [reading[0] if reading else spoken_rendering(sentence, next(results))
              for sentence, reading in zip(sentences, readings)]
 
-    # One optional retry for the whole caption. Removing a final full stop
-    # changes the model tokenisation without guessing new words. Keep the
-    # original English, and never launch another pass after falling behind.
-    retry = [i for i, part in enumerate(parts) if readings[i] is None
-             and _retry_candidate(sentences[i], part)]
+    # Reserve at most one extra batch. The worker can reuse the bilingual
+    # model in reverse. Standalone callers have only the Argos tokenizer.
+    check = _needs_repair if repair else _retry_candidate
+    retry = [i for i, part in enumerate(parts) if readings[i] is None and check(sentences[i], part)]
     if retry and refine and not _RELIGIOUS_CONTEXT.search(context) and can_retry():
         try:
-            alternatives = _translate_batch([sentences[i][:-1] for i in retry], tokenizer, translator, width)
-            for i, result in zip(retry, alternatives):
-                replacement = spoken_rendering(sentences[i], result)
-                if (re.search("[一-鿿]{2}", replacement) and "…" not in replacement
-                        and not _LITURGICAL.search(replacement)):
+            if repair:
+                alternatives = repair([sentences[i] for i in retry])
+            else:
+                results = _translate_batch([sentences[i][:-1] for i in retry], tokenizer, translator, width)
+                alternatives = [spoken_rendering(sentences[i], r) for i, r in zip(retry, results)]
+            for i, replacement in zip(retry, alternatives):
+                if _valid_repair(sentences[i], replacement):
                     parts[i] = replacement
         except (RuntimeError, ValueError):
             pass  # Retain the first translation if optional refinement fails.

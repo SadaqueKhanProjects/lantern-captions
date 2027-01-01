@@ -65,6 +65,17 @@ def short_reply(current, previous):
         return None
     # A hesitation isn't part of the answer. Match the entire remainder.
     answer = re.sub(r"^[啊嗯呃哦][ ，,～~]*", "", current.strip(TRIM))
+    # A bare yes/no after a negative question can reverse the meaning
+    # in English. Preserve the stated action if the answer repeats it.
+    negative = re.fullmatch(r"(?:你|您)(?:今天|明天|现在)?不(来|去|走|吃|喝)(?:了)?吗", question)
+    if negative:
+        verb = negative[1]
+        action = {"来": "coming", "去": "going", "走": "leaving",
+                  "吃": "eating", "喝": "drinking"}[verb]
+        if re.fullmatch(rf"(?:(?:对|是的|没错)[，, ]*)?我?不{verb}了?", answer):
+            return f"No, I'm not {action}."
+        if re.fullmatch(rf"(?:(?:不是|不)[，, ]+)?我?{verb}", answer):
+            return f"Yes, I am {action}."
     if answer in ("对", "对对", "对的", "没错", "是的"):
         return "That's right."
     if answer in ("还没", "还没有") and re.search(r"有|过|了|没", question):
@@ -93,7 +104,19 @@ INTENT = re.compile(r"我(?:们)?(?:一直)?(?:都)?(?:非常[地的]?)?(?:想�
 # Require the same surname and professional title in adjacent captions.
 # This avoids interpreting e.g. 白 as a colour or 高 as a description.
 TITLES = {"老师": "Teacher", "医生": "Doctor", "律师": "Lawyer", "法官": "Judge", "教授": "Professor"}
-NAME = re.compile(r"([白高方王黄朱林金钱马石江宋丁周吴李陈张刘赵孙杨许徐郑何])(老师|医生|律师|法官|教授)")
+SURNAME = "[白高方王黄朱林金钱马石江宋丁周吴李陈张刘赵孙杨许徐郑何任戴梁邓冯蔡陆魏严郭罗沈姚曾]"
+NAME = re.compile(rf"({SURNAME})(老师|医生|律师|法官|教授)")
+# Choose once per caption so a name has one rendering across multiple turns.
+# Avoid treating an ambiguous surname by itself as evidence of a person.
+NAMED_REFERENCE = re.compile(
+    rf"{SURNAME}(?:先生|女士|小姐|警官|主任|经理|总监)"
+    rf"|(?:^|[，,。？！!?]){SURNAME}[一-鿿]{{1,2}}(?=[，,。？！!?])"
+    r"|律师事务所|人民法院|检察院|[A-Za-z]{3,}"
+)
+
+
+def prefer_qingyi(text):
+    return bool(NAME.search(text) or NAMED_REFERENCE.search(text))
 
 
 def clarify_titles(text, previous):
@@ -106,10 +129,10 @@ def clarify_titles(text, previous):
     return NAME.sub(replace, text)
 
 
-def model_input(current, previous):
+def model_input(current, previous, *, argos=True):
     """Restore a missing frame or clarify a word sense in a local copy."""
     # With a final question mark Argos can drop the verb in 想吃什么？
-    text = re.sub(r"(?<=[吃喝做]什么)[?？]$", "", current)
+    text = re.sub(r"(?<=[吃喝做]什么)[?？]$", "", current) if argos else current
     prior = previous.rstrip(" ，,～~")
     if not QUESTION.search(text) and not text.endswith(("?", "？")):
         # Recover an omitted subject only for a matching location/movement

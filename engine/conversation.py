@@ -32,7 +32,7 @@ _LINES = (
     ("long time no see", "好久不见！", "I haven't seen you in ages!"),
     ("nice to meet you|pleased to meet you", "很高兴认识你。", "I'm glad to meet you."),
     ("see you later|catch you later|see you in a bit|see ya later", "回头见！", "See you later!"),
-    ("take care|look after yourself", "照顾好自己。", "Take good care of yourself."),
+    ("take care|look after yourself|take care of yourself", "照顾好自己。", "Take good care of yourself."),
     ("thank you|thanks", "谢谢你。", "Thank you."),
     ("thank you so much|thanks so much|thank you very much", "太感谢你了！", "Thank you so much!"),
     ("you're welcome|you are welcome|don't mention it", "不客气。", "You're welcome."),
@@ -142,6 +142,9 @@ _LINES = (
     ("i can't believe it|i can hardly believe it", "我简直不敢相信！", "I can hardly believe it!"),
     ("i miss you|i missed you|i've missed you", "我想你了。", "I miss you."),
     ("i miss you so much|i really miss you|i missed you so much|i really missed you|i've missed you so much", "我好想你啊！", "I miss you so much!"),
+    ("don't take it personally|do not take it personally", "别往心里去。", "Don't take it to heart."),
+    ("can i take a rain check|could i take a rain check", "可以改天吗？", "Could we do it another day?"),
+    ("i didn't catch what you said|i couldn't hear what you said", "我没听清你说的话。", "I didn't hear you clearly."),
     ("i love you", "我爱你。", "I love you."),
     ("i love you too", "我也爱你。", "I also love you."),
     ("i like you", "我喜欢你。", "I like you."),
@@ -162,7 +165,9 @@ _EXACT = {variant: (zh, en) for variants, zh, en in _LINES for variant in varian
 # Short replies can mean different things in adjacent turns. These cues are
 # deliberately narrow. Never assume the speaker's tone from punctuation alone.
 _FOOD = re.compile(r"\b(?:eating|dessert|slice|icing|frosting|chocolate|bakery|plate|baked|for pudding|cake|menu)\b")
-_OFFER = re.compile(r"(?:would you like|do you want|can i get you|want) "
+_PERMISSION = re.compile(r"(?:do|would) you mind if (?:i|we) [^.!?]+")
+_TRANSPORT = re.compile(r"(?:do you |you )?(?:want|need) a (?:ride|lift)(?: (?:home|to [^.!?]+))?")
+_OFFER = re.compile(r"(?:would you like|do you want|can i get you|want|need|do you need) "
                     r"(?:(?:any|some|a|another|more) )?(?:tea|coffee|water|help|hand|drink|anything|something to eat)"
                     r"(?: else| to drink| with that)?")
 _INVITATION = re.compile(r"(?:do you (?:want to|wanna)|wanna|shall we|let's|how about|are you (?:coming|in|up for))\b")
@@ -204,12 +209,21 @@ def _reading(text, previous, question):
         return f"你能{action}吗？", f"Can you help {person}{ending}?"
 
     if not question:
+        # A negative answer can grant permission or decline an offer.
+        # The same words without a matching question stay with the model.
+        if _PERMISSION.fullmatch(previous) and text in ("no", "not at all", "no, go ahead", "no, not at all"):
+            return "不介意。", "I don't mind."
+        if _TRANSPORT.fullmatch(previous):
+            if text in ("yes", "please", "yes, please", "that would be great", "sure, thanks"):
+                return "好啊，麻烦你了。", "Yes, thanks for the trouble."
+            if text in ("no", "no, thanks", "i'm good", "i'm good, thanks"):
+                return "不用了，谢谢。", "No, thank you."
         if text in ("yeah", "yep", "yes") and _OFFER.fullmatch(previous):
             return "好啊。", "Yes, please."
         if text in ("i'm good", "i'm fine", "i'm good, thanks", "i'm good, thank you"):
             if _OFFER.fullmatch(previous):
                 return "不用了，谢谢。", "No, thank you."
-            if previous in ("how are you", "how are you doing", "are you okay", "are you all right"):
+            if previous in ("how are you", "how are you doing", "are you okay", "are you all right", "you okay", "you all right"):
                 thanks = text.endswith(("thanks", "thank you"))
                 return ("我很好，谢谢。", "I'm fine, thank you.") if thanks else ("我很好。", "I'm fine.")
         if text in ("i'm down", "i'm in") and _INVITATION.match(previous):

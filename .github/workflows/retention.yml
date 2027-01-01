@@ -1,0 +1,44 @@
+name: Keep three Mac downloads
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      confirm_latest:
+        description: Leave empty for a preview, or enter the latest stable tag to verify and prune
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-download-retention
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: >-
+      github.repository == 'SadaqueKhanProjects/lantern-captions' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Verify retained downloads before deleting old Mac installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.confirm_latest }}
+        run: |
+          if [[ -n "$TAG" ]]; then
+            python3 scripts/retain_releases.py --apply "$TAG"
+          else
+            python3 scripts/retain_releases.py
+          fi

@@ -10,6 +10,8 @@ Practise Mandarin while watching **English, Korean or Mandarin** videos. A float
 
 [Latest Mac downloads, release notes and SHA-256 checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [Version history](CHANGELOG.md)
 
+We keep Intel and Apple silicon downloads for the **three newest stable versions** so you can roll back twice. Older release notes, Git tags and source remain available. Links to retired ZIPs and checksums expire, so bookmark the [latest release](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest).
+
 Open **Apple menu → About This Mac** and choose the matching ZIP under **Assets**.
 
 | About This Mac | ZIP filename ending |

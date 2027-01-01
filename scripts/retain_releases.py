@@ -16,14 +16,18 @@ STABLE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 KEEP = 3
 
 
-def api(path, *, delete=False):
+def api(path, *, delete=False, patch=None):
     headers = {"Accept": "application/vnd.github+json"}
     token = os.environ.get("GH_TOKEN")
-    if delete and not token:
-        raise ValueError("Set GH_TOKEN to remove verified release assets")
+    if (delete or patch is not None) and not token:
+        raise ValueError("Set GH_TOKEN to change release metadata or assets")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(API + path, headers=headers, method="DELETE" if delete else "GET")
+    if patch is not None:
+        headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(API + path, data=json.dumps(patch).encode(), headers=headers, method="PATCH")
+    else:
+        request = urllib.request.Request(API + path, headers=headers, method="DELETE" if delete else "GET")
     with urllib.request.urlopen(request, timeout=45) as response:
         if not delete:
             return json.load(response)

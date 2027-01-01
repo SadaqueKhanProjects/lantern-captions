@@ -39,6 +39,8 @@ jobs:
         run: |
           if [[ -n "$TAG" ]]; then
             python3 scripts/retain_releases.py --apply "$TAG"
+            python3 -m scripts.release_downloads --apply "$TAG"
           else
             python3 scripts/retain_releases.py
+            python3 -m scripts.release_downloads
           fi

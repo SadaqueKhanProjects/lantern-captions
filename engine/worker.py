@@ -237,9 +237,23 @@ def input_language(scores, previous, seconds):
     return "en"
 
 
-def english_candidate(result, tokenizer=None):
-    """Use the target vocabulary. A decoded unknown can look like valid text."""
-    for pieces in result.hypotheses:
+def _matches_source(source, line):
+    """Prefer a close English alternative that preserves explicit cues."""
+    if source.endswith(("?", "？")) and not line.endswith("?"):
+        return False
+    for markers, expected in ((("내일", "明天", "明早", "明晚"), "tomorrow"),
+                              (("어제", "昨天", "昨晚", "昨早"), "yesterday")):
+        if any(marker in source for marker in markers) and expected not in line.lower():
+            return False
+    digits = re.findall(r"\d+", source)
+    return not digits or digits == re.findall(r"\d+", line)
+
+
+def english_candidate(result, tokenizer=None, *, source=""):
+    """Keep the first usable candidate unless a close one restores a detail."""
+    scores = getattr(result, "scores", None)
+    first = None
+    for index, pieces in enumerate(result.hypotheses):
         if any(piece in ("<unk>", "<2zh>", "<2en>") for piece in pieces):
             continue
         line = tokenizer.decode(pieces).strip() if tokenizer else join_tokens(pieces)
@@ -247,8 +261,14 @@ def english_candidate(result, tokenizer=None):
         line = re.sub(r"[\u2600-\u27bf\U0001f300-\U0001faff\ufe0f]+$", "", line).strip()
         if (line and "�" not in line and "⁇" not in line and not HAN.search(line) and not HANGUL.search(line)
                 and re.search("[A-Za-z0-9]", line)):
-            return line
-    return None
+            if first is None:
+                first = line
+                if not source or not scores:
+                    return first
+                floor = scores[index] - 0.15
+            if scores[index] >= floor and _matches_source(source, line):
+                return line
+    return first
 
 
 class KoreanSpeech:
@@ -281,9 +301,10 @@ class KoreanSpeech:
             width = 2 if can_refine() else 1
             results = self.translator.translate_batch(
                 inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80,
-                no_repeat_ngram_size=5, disable_unk=True,
+                no_repeat_ngram_size=5, disable_unk=True, return_scores=True,
             )
-            decoded = [english_candidate(result, self.target) for result in results]
+            decoded = [english_candidate(result, self.target, source=source)
+                       for source, result in zip(pending, results)]
             if len(decoded) != len(pending) or not all(decoded):
                 return None
 
@@ -336,7 +357,7 @@ class MandarinSpeech:
         chinese = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", chinese)
         # Stop has no playback deadline. Keep the wider search when draining.
         width = 3 if can_refine() or finishing() else 1
-        english = self.gloss(chinese, previous, width)
+        english = self.gloss(chinese, previous, width, can_retry=can_refine)
         return (chinese, english) if english else None
 
     def repair_chinese(self, sentences):
@@ -357,37 +378,50 @@ class MandarinSpeech:
             lines.append(text)
         return lines
 
-    def gloss(self, chinese, previous, width):
-        """Decode the current turns in one batch. Never wait for future audio."""
-        parts = mandarin.translation_parts(chinese) if width > 1 else [chinese]
-        specialist = mandarin.prefer_qingyi(chinese)
+    def _translate_turns(self, turns, lines, width, specialist):
+        """Translate one group and put results back in their original slots."""
         tokenizer = self.qingyi_tokenizer if specialist else self.tokenizer
         translator = self.qingyi if specialist else self.translator
+        # QingYi requires the target token before the encoded sentence.
+        prefix = ["<2en>"] if specialist else []
+        inputs = []
+        for _, part, previous, last_caption in turns:
+            text = mandarin.model_input(part, previous, argos=not specialist)
+            text = mandarin.clarify_titles(text, last_caption)
+            inputs.append(prefix + tokenizer.encode(text, out_type=str))
+        if specialist:
+            width = min(width, 2)
+        options = (dict(repetition_penalty=1.05, no_repeat_ngram_size=4)
+                   if specialist else dict(no_repeat_ngram_size=5))
+        results = translator.translate_batch(
+            inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80, return_scores=True, **options,
+        )
+        if len(results) != len(turns):
+            return
+        for (index, source, _, _), result in zip(turns, results):
+            lines[index] = english_candidate(result, tokenizer if specialist else None, source=source)
+
+    def gloss(self, chinese, previous, width, *, can_retry=None):
+        """Resolve exact replies first. Limit the remaining work to two batches."""
+        parts = mandarin.translation_parts(chinese) if width > 1 else [chinese]
         last_caption = previous
-        lines, inputs, pending = [], [], []
-        for part in parts:
+        lines, batches = [], {}
+        specialist = False
+        for index, part in enumerate(parts):
             reply = mandarin.short_reply(part, previous)
-            if not reply:
-                text = mandarin.model_input(part, previous, argos=not specialist)
-                text = mandarin.clarify_titles(text, last_caption)
-                # QingYi selects the output language at token index zero.
-                # Encoding the tag as plain text would insert a leading space.
-                prefix = ["<2en>"] if specialist else []
-                inputs.append(prefix + tokenizer.encode(text, out_type=str))
-                pending.append(len(lines))
             lines.append(reply)
+            specialist = mandarin.prefer_qingyi(part, linked=specialist)
+            if not reply:
+                batches.setdefault(specialist, []).append((index, part, previous, last_caption))
             previous = part
 
-        if inputs:
-            if specialist:
-                width = min(width, 2)
-            options = (dict(repetition_penalty=1.05, no_repeat_ngram_size=4)
-                       if specialist else dict(no_repeat_ngram_size=5))
-            results = translator.translate_batch(
-                inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80, **options,
-            )
-            for index, result in zip(pending, results, strict=True):
-                lines[index] = english_candidate(result, tokenizer if specialist else None)
+        for group, (specialist, turns) in enumerate(batches.items()):
+            # The second group is mandatory, but it can use greedy decoding.
+            budget = width if not group or can_retry is None or can_retry() else 1
+            self._translate_turns(turns, lines, budget, specialist)
+            missing = [turn for turn in turns if not lines[turn[0]]]
+            if missing and len(batches) == 1 and width > 1 and can_retry and can_retry():
+                self._translate_turns(missing, lines, 1, not specialist)
         # Never silently present only the question if the answer failed.
         return " ".join(lines) if all(lines) else None
 

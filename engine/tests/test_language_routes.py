@@ -64,7 +64,7 @@ class RouteTests(unittest.TestCase):
             fake_result("It's raining."), fake_result("I have to go."),
         ]
         self.model.translator.translate_batch.return_value = [
-            fake_result("下雨了。"), fake_result("我得走了。"),
+            fake_result("下雨了。"),
         ]
         original = "비가 와요. 잘 먹었습니다. 가야 해요."
         line = self.korean(original)

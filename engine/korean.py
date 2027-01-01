@@ -13,6 +13,12 @@ _LINES = {
     "안녕하십니까": ("Hello.", "您好。"),
     "감사합니다": ("Thank you.", "谢谢您。"),
     "고맙습니다": ("Thank you.", "谢谢您。"),
+    "고마워": ("Thanks.", "谢谢。"),
+    "미안해": ("Sorry.", "对不起。"),
+    "미안해요": ("I'm sorry.", "对不起。"),
+    "다녀왔어": ("I'm back!", "我回来啦！"),
+    "다녀왔어요": ("I'm back!", "我回来了！"),
+    "오랜만이다": ("Long time no see!", "好久不见！"),
     "고마워요": ("Thanks.", "谢谢。"),
     "실례합니다": ("Excuse me.", "打扰一下。"),
     "죄송합니다": ("I'm sorry.", "对不起。"),
@@ -23,6 +29,8 @@ _LINES = {
     "아무렇지도않은척하지마": ("Don't pretend you're fine.", "别装作没事。"),
     "배고파요": ("I'm hungry.", "我饿了。"),
     "잘먹겠습니다": ("Thanks for the food!", "谢谢，我开动了。"),
+    "잘먹었어": ("Thanks for the meal.", "谢谢招待。"),
+    "잘먹었어요": ("Thanks for the meal.", "谢谢招待。"),
     "잘먹었습니다": ("Thanks for the meal.", "谢谢招待。"),
     "안녕히가세요": ("Take care on your way.", "您慢走。"),
     "안녕히계세요": ("Goodbye.", "再见。"),
@@ -56,6 +64,18 @@ _PLACES = {"집": ("home", "家"), "회사": ("work", "公司"), "학교": ("sch
 
 
 def _reply(answer, previous):
+    # 사다 (buy) and 살다 (live) share 살게. Only treat it as an
+    # offer to pay in a meal context with an explicit first-person payer.
+    meal = re.fullmatch(r"잘먹(?:었습니다|었어|었어요)[.!。！]*", previous)
+    offer = re.fullmatch(r"(다음에[는]?|다음엔|이번에[는]?|이번엔|오늘은)?(?:내가|제가)살게요?", answer)
+    if meal and offer:
+        when = offer[1] or ""
+        if when.startswith("다음"):
+            return "It's on me next time.", "下次我请客。"
+        if when.startswith("오늘"):
+            return "It's on me today.", "今天我请客。"
+        return "It's on me this time.", "这次我请客。"
+
     # A location on its own can label a place. Only a preceding "Where
     # are you?" licenses the implied "I'm at ..." in the answer.
     if _WHERE.fullmatch(previous.rstrip("?？.")):
@@ -128,7 +148,9 @@ def plan(text, previous):
     for part in turns(text):
         items.append((part, interpret(part, previous)))
         previous = part
-    return items if any(pair for _, pair in items) else [(text, None)]
+    # Two complete questions are easily collapsed into a single reply.
+    questions = len(items) > 1 and all(part.endswith(("?", "？")) for part, _ in items)
+    return items if questions or any(pair for _, pair in items) else [(text, None)]
 
 
 def model_input(text):

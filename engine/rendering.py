@@ -63,13 +63,24 @@ def spoken_rendering(sentence, result):
     def rank(pair):
         text, score = pair
         # Avoid broken output and formal written variants in conversational subtitles.
-        damaged = not text or "<unk>" in text or not re.search("[一-鿿]", text)
+        damaged = _broken(text) or not re.search("[一-鿿]", text)
         formal = re.search("阁下|贵方|本人认为|吾乃|汝|亦非|故而|兹|在此声明|请勿", text)
         loop = not repeated_source and re.search(r"([一-鿿]{4,})[，。？！、\s]+\1", text)
         return (not damaged, not loop, score - (0.15 if formal else 0))
 
     choices = [(join_tokens(tokens), score) for tokens, score in zip(result.hypotheses, result.scores)]
-    text = max(choices, key=rank)[0].replace("<unk>", "…")
+    if not choices:
+        return ""
+    text, score = max(choices, key=rank)
+    # Scores are comparable only within this one model call. A close beam
+    # can preserve a missing fact without running an extra translator.
+    if _lost_detail(sentence, text):
+        alternatives = [pair for pair in choices if pair[1] >= score - 0.15
+                        and all(rank(pair)[:2]) and not _lost_detail(sentence, pair[0])]
+        if alternatives:
+            text = max(alternatives, key=rank)[0]
+    if _broken(text):
+        return ""
     # A cut in the middle of a turn can end with a comma. Adding a
     # full stop after it makes an incomplete thought look finished.
     if text.endswith(("，", "、", "；", "：")):
@@ -138,14 +149,40 @@ _TIME_WORDS = (
 )
 
 
+_NEGATIVE_VERB = re.compile(
+    r"\b(?:cannot|can['’]t|won['’]t|don['’]t|doesn['’]t|didn['’]t|(?:do|did|does|will|can) not) "
+    r"(?!wait\b|help\b|mind\b|forget\b|worry\b|miss\b|only\b|have to\b)", re.I,
+)
+_NEGATIVE_ZH = re.compile("不|没|别|无|勿|未|甭|拒绝|禁止|免得|无需|休想")
+
+
+def _broken(text):
+    return (not text or not re.search(r"[一-鿿A-Za-z0-9]", text)
+            or bool(re.search(r"[�⁇]|<unk>|<2(?:en|zh)>|[가-힣]", text)))
+
+
+def _lost_detail(sentence, text):
+    if not _COMPOUND_DAY.search(sentence):
+        if any(en.search(sentence) and not zh.search(text) for en, zh in _TIME_WORDS):
+            return True
+    if _NEGATIVE_VERB.search(sentence) and not _NEGATIVE_ZH.search(text):
+        return True
+    # Chinese number words need not use Arabic digits. Only treat explicit
+    # conflicting figures as a fault, not every change in representation.
+    source = re.findall(r"\d+", sentence)
+    target = re.findall(r"\d+", text)
+    return bool(source and target and source != target)
+
+
 def _needs_repair(sentence, text):
+    if _broken(text):
+        return True
     words = re.findall("[a-z]+", sentence.lower())
     # Exclude isolated names, abbreviations and brands.
     echo = len(words) >= 3 and words == re.findall("[a-z]+", text.lower())
     if _COMPOUND_DAY.search(sentence):
         return False  # These correspond to 后天 and 前天.
-    lost_time = any(en.search(sentence) and not zh.search(text) for en, zh in _TIME_WORDS)
-    return echo or lost_time or _retry_candidate(sentence, text)
+    return echo or _lost_detail(sentence, text) or _retry_candidate(sentence, text)
 
 
 def _valid_repair(sentence, text):
@@ -156,7 +193,7 @@ def _valid_repair(sentence, text):
         return False
     if _COMPOUND_DAY.search(sentence):
         return False
-    if _NEGATIVE.search(sentence) and not re.search("不|没|别|无|勿|未", text):
+    if _NEGATIVE.search(sentence) and not _NEGATIVE_ZH.search(text):
         return False
     return re.findall(r"\d+", sentence) == re.findall(r"\d+", text)
 
@@ -206,7 +243,10 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
         return "".join(zh for zh, _ in readings), literal
 
     width = 3 if refine else 2
-    results = iter(_translate_batch(remaining, tokenizer, translator, width))
+    batch = _translate_batch(remaining, tokenizer, translator, width)
+    if len(batch) != len(remaining):
+        return None, None
+    results = iter(batch)
     parts = [reading[0] if reading else spoken_rendering(sentence, next(results))
              for sentence, reading in zip(sentences, readings)]
 
@@ -217,7 +257,7 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
     if retry and refine and not _RELIGIOUS_CONTEXT.search(context) and can_retry():
         try:
             if repair:
-                alternatives = repair([sentences[i] for i in retry])
+                alternatives = repair([model_input(sentences[i]) for i in retry])
             else:
                 results = _translate_batch([sentences[i][:-1] for i in retry], tokenizer, translator, width)
                 alternatives = [spoken_rendering(sentences[i], r) for i, r in zip(retry, results)]
@@ -229,4 +269,6 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
 
     # A partial explanation can teach the wrong meaning for a whole caption.
     # Swift derives a word-order gloss from the full Mandarin line in this case.
+    if any(_broken(part) for part in parts):
+        return None, None
     return "".join(parts), None

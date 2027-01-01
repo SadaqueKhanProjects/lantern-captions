@@ -114,7 +114,7 @@ class GlossTests(unittest.TestCase):
         self.batch.assert_not_called()
         model.translate_batch.assert_called_once_with(
             [["<2en>", "马律师在吗？"], ["<2en>", "他还没到呢。"]],
-            beam_size=2, num_hypotheses=2, max_decoding_length=80,
+            beam_size=2, num_hypotheses=2, max_decoding_length=80, return_scores=True,
             repetition_penalty=1.05, no_repeat_ngram_size=4,
         )
 
@@ -126,7 +126,7 @@ class GlossTests(unittest.TestCase):
         result = self.speech.gloss("他回来了对吧是的他在楼上", "", 3)
         self.assertEqual(result, "He's back, right? That's right. He's upstairs.")
         self.batch.assert_called_once_with([["他回来了对吧"], ["他在楼上"]], beam_size=3,
-                                           num_hypotheses=3, max_decoding_length=80, no_repeat_ngram_size=5)
+                                           num_hypotheses=3, max_decoding_length=80, return_scores=True, no_repeat_ngram_size=5)
 
     def test_never_publish_a_half_translated_exchange(self):
         self.batch.return_value = [

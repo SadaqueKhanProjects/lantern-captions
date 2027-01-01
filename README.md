@@ -8,18 +8,18 @@ Practise Mandarin while watching **English, Korean or Mandarin** videos. A float
 
 ## Download for Mac
 
-[Latest Mac downloads, release notes and SHA-256 checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [Version history](CHANGELOG.md)
+**[Download Lantern for Intel or Apple silicon Macs](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest)** · Requires macOS Sonoma 14 or later
 
-We keep Intel and Apple silicon downloads for the **three newest stable versions** so you can roll back twice. Older release notes, Git tags and source remain available. Links to retired ZIPs and checksums expire, so bookmark the [latest release](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest).
+Open **Apple menu → About This Mac**. Both Macs get the same version of Lantern. Choose one ZIP from the top of the release page.
 
-Open **Apple menu → About This Mac** and choose the matching ZIP under **Assets**.
+| About This Mac | Choose | ZIP filename ending |
+| --- | --- | --- |
+| **Processor** says Intel, such as Core i5 or i7 | **Download for Intel Mac** | `-Intel.zip` |
+| **Chip** says Apple M1, M2, M3 or another M-series chip | **Download for Apple silicon Mac** | `-AppleSilicon.zip` |
 
-| About This Mac | ZIP filename ending |
-| --- | --- |
-| Apple M-series chip | `-AppleSilicon.zip` |
-| Intel processor | `-Intel.zip` |
+Each ZIP includes the app, offline models, Python and dictionary. The `.sha256` files are optional checksums. GitHub’s **Source code** archives are for developers.
 
-Both downloads require macOS Sonoma 14 or later and include the app, Python, offline models and dictionary. You can check the installed version and build in **Lantern → About Lantern**.
+The **three newest stable versions** have app downloads. Older entries marked **Notes only** keep their [version history](CHANGELOG.md), tags and source. Version and build numbers identify updates. Look under **Lantern → About Lantern** to check your installed version.
 
 1. Finish any active session and quit the previous version. Unzip the download and move **Lantern.app** to **Applications**, replacing the old app. **Before first launch**, copy any transcripts you want to keep out of `~/Library/Application Support/Lantern/Sessions`. Lantern removes verified older transcript files from that folder and shows only the most recent eligible caption in memory.
 2. Lantern is locally signed and has no Apple notarization. If you trust the download, follow [Apple’s instructions for opening an app on Sonoma](https://support.apple.com/en-gb/guide/mac-help/mh40616/14.0/mac/14.0). In Finder, Control-click **Lantern**, choose **Open**, then confirm **Open**.

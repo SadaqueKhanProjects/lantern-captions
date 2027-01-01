@@ -35,7 +35,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
-          python3 -m unittest Tests.test_version Tests.test_retention -v
+          python3 -m unittest Tests.test_version Tests.test_retention Tests.test_models -v
           python3 scripts/version.py check --base "$BASE_SHA"
       - name: Build and extract the native Mac download
         run: |

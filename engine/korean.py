@@ -9,6 +9,15 @@ import re
 # These expressions depend on the social situation. For example, the future
 # ending in 잘 먹겠습니다 announces the start of a meal, not a future plan.
 _LINES = {
+    "안녕하세요": ("Hello.", "您好。"),
+    "안녕하십니까": ("Hello.", "您好。"),
+    "감사합니다": ("Thank you.", "谢谢您。"),
+    "고맙습니다": ("Thank you.", "谢谢您。"),
+    "고마워요": ("Thanks.", "谢谢。"),
+    "실례합니다": ("Excuse me.", "打扰一下。"),
+    "죄송합니다": ("I'm sorry.", "对不起。"),
+    "어서오세요": ("Welcome!", "欢迎！"),
+    "맛있게드세요": ("Enjoy your meal.", "请慢用。"),
     "눈치좀챙겨": ("Read the room.", "有点眼力见儿吧。"),
     "눈치좀차려": ("Read the room.", "有点眼力见儿吧。"),
     "아무렇지도않은척하지마": ("Don't pretend you're fine.", "别装作没事。"),
@@ -87,7 +96,7 @@ def interpret(text: str, previous: str = "") -> tuple[str, str] | None:
     if where:
         return ("Where are you now?", "您现在在哪儿？") if where[1] else ("Where are you?", "您在哪儿？")
     # A greeting can end with rising intonation even in direct address.
-    if ("?" in current or "？" in current) and not re.fullmatch(r"[가-힣]+님[,，]?안녕하세요", body):
+    if ("?" in current or "？" in current) and not re.fullmatch(r"(?:[가-힣]+님[,，]?)?안녕(?:하세요|하십니까)", body):
         return None  # 네? asks for clarification. It is not an affirmative.
     if body in _LINES:
         return _LINES[body]
@@ -105,3 +114,25 @@ def interpret(text: str, previous: str = "") -> tuple[str, str] | None:
         role, title = _TITLES[request[2]]
         return f"I'll ask {role} {name}.", f"我去问问{hanzi}{title}。"
     return _reply(body, "".join(previous.split()))
+
+
+def turns(text):
+    """Only split clear sentence endings between Korean phrases, never decimals."""
+    parts = re.split(r"(?<=[가-힣][?!。.！？])\s*(?=[가-힣])", text)
+    return parts if len(parts) <= 3 else [text]
+
+
+def plan(text, previous):
+    """Keep model context intact unless at least one turn can be resolved locally."""
+    items = []
+    for part in turns(text):
+        items.append((part, interpret(part, previous)))
+        previous = part
+    return items if any(pair for _, pair in items) else [(text, None)]
+
+
+def model_input(text):
+    # Whisper often puts a full stop after a polite question.
+    if text.rstrip(".").endswith(("시겠어요", "실래요", "까요", "습니까")):
+        return text.rstrip(".") + "?"
+    return text

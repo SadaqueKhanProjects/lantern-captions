@@ -1,4 +1,5 @@
 """Render study text. Only the translation input may be rewritten for idioms."""
+from dataclasses import dataclass
 import re
 
 from pypinyin import Style, lazy_pinyin
@@ -160,15 +161,33 @@ def _valid_repair(sentence, text):
     return re.findall(r"\d+", sentence) == re.findall(r"\d+", text)
 
 
+@dataclass(frozen=True)
+class TranslationPart:
+    """An English turn, optionally with Mandarin already resolved from Korean."""
+    english: str
+    chinese: str | None = None
+
+
+def _sentences(parts):
+    for part in parts:
+        # A social expression may span two English sentences but have one
+        # natural Mandarin equivalent. Do not split or translate it again.
+        if part.chinese is not None:
+            yield part
+        else:
+            pattern = r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])"""
+            for sentence in re.split(pattern, part.english):
+                yield TranslationPart(sentence)
+
+
 def translate(english, tokenizer, translator, previous="", *, refine=True, can_retry=lambda: True, repair=None):
-    # Keep titles like "Mr. Li" together. Batch only sentences that need
-    # the model, preserving spoken order alongside known replies.
-    sentences = re.split(r"""(?<!Mr\.)(?<!Ms\.)(?<!Dr\.)(?<!Mrs\.)(?<=[.!?])\s+(?=["“']?[A-Z0-9])""", english)
-    readings = []
-    remaining = []
-    context = previous + " " + english
-    for sentence in sentences:
-        reading = interpret(sentence, previous)
+    parts = [TranslationPart(english)] if isinstance(english, str) else english
+    sentences, readings, remaining = [], [], []
+    context = " ".join([previous] + [part.english for part in parts])
+    for part in _sentences(parts):
+        sentence = part.english
+        sentences.append(sentence)
+        reading = (part.chinese, None) if part.chinese is not None else interpret(sentence, previous)
         if reading is None and ", " in sentence:
             # Whisper sometimes joins two complete short lines with a comma.
             # Avoid splitting an ordinary sentence or losing part of an idiom.
@@ -183,7 +202,8 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
         previous = sentence
 
     if not remaining:
-        return "".join(zh for zh, _ in readings), " ".join(gloss for _, gloss in readings)
+        literal = " ".join(gloss for _, gloss in readings) if all(gloss for _, gloss in readings) else None
+        return "".join(zh for zh, _ in readings), literal
 
     width = 3 if refine else 2
     results = iter(_translate_batch(remaining, tokenizer, translator, width))

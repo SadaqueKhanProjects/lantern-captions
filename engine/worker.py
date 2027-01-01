@@ -41,13 +41,13 @@ import numpy as np
 if __package__:
     from . import korean, mandarin
     from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
-    from .rendering import join_tokens, to_pinyin, translate
+    from .rendering import TranslationPart, join_tokens, to_pinyin, translate
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import korean
     import mandarin
     from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
-    from rendering import join_tokens, to_pinyin, translate
+    from rendering import TranslationPart, join_tokens, to_pinyin, translate
 
 REFINE_LAG = 1.4
 MAX_LAG = 2.5
@@ -271,23 +271,24 @@ class KoreanSpeech:
         if not readings or not HANGUL.search(readings[0].text):
             return None
         text = readings[0].text
-        if self.confident(readings[0]):
-            direct = korean.interpret(text, previous)
-            if direct:
-                return direct
+        plan = korean.plan(text, previous) if self.confident(readings[0]) else [(text, None)]
+        pending = [korean.model_input(source) for source, pair in plan if not pair]
+        decoded = []
+        if pending:
+            # One QuickMT batch for the unresolved turns. Keep Korean-specific
+            # translations aligned with them even when the lengths differ.
+            inputs = [self.tokenizer.encode(s, out_type=str) + ["</s>"] for s in pending]
+            width = 2 if can_refine() else 1
+            results = self.translator.translate_batch(
+                inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80,
+                no_repeat_ngram_size=5, disable_unk=True,
+            )
+            decoded = [english_candidate(result, self.target) for result in results]
+            if len(decoded) != len(pending) or not all(decoded):
+                return None
 
-        # Polite offers and suggestions can lose the question mark at a cut.
-        if text.rstrip(".").endswith(("시겠어요", "실래요", "까요", "습니까")):
-            text = text.rstrip(".") + "?"
-        # QuickMT uses distinct source and target vocabularies and explicit EOS.
-        source = self.tokenizer.encode(text, out_type=str) + ["</s>"]
-        width = 2 if can_refine() else 1
-        result = self.translator.translate_batch(
-            [source], beam_size=width, num_hypotheses=width, max_decoding_length=80,
-            no_repeat_ngram_size=5, disable_unk=True,
-        )[0]
-        english = english_candidate(result, self.target)
-        return (english, None) if english else None
+        translations = iter(decoded)
+        return [TranslationPart(*pair) if pair else TranslationPart(next(translations)) for _, pair in plan]
 
 
 class MandarinSpeech:
@@ -497,7 +498,7 @@ class Models:
             reading = self.korean.read(encoded, can_refine, previous=context, trace=trace)
             if not reading:
                 return None
-            english, chinese = reading
+            english = " ".join(part.english for part in reading)
             # A detached Korean sentence ending can translate as "All of
             # it." Keep the previous caption for this uncertain fragment.
             if (prior == "ko" and trace.readings and trace.readings[0].text.rstrip(".") == "다"
@@ -521,7 +522,8 @@ class Models:
 
         literal = None
         if chinese is None:
-            chinese, literal = translate(english, self.tokenizer, self.translator,
+            inputs = reading if language == "ko" else english
+            chinese, literal = translate(inputs, self.tokenizer, self.translator,
                                          context if language == "en" else "", refine=can_refine(),
                                          can_retry=can_refine, repair=self.mandarin.repair_chinese)
             if not chinese:
@@ -531,7 +533,7 @@ class Models:
             last_turn = mandarin.turns(chinese)[-1]
         elif language == "ko":
             best = trace.readings[0] if trace.readings else None
-            last_turn = best.text if best and KoreanSpeech.confident(best) else ""
+            last_turn = korean.turns(best.text)[-1] if best and KoreanSpeech.confident(best) else ""
         else:
             # A clear two-word question can guide interpretation even if it
             # was too short to seed the speech recogniser's next prompt.

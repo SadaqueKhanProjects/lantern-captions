@@ -9,7 +9,7 @@ from unittest.mock import ANY, Mock, call, patch
 import numpy as np
 
 from engine.audio_frames import BATCH, FRAME, RATE, Phrase, Segmenter, lift_quiet_speech, pcm_blocks, phrases
-from engine.rendering import join_tokens, model_input, to_pinyin, translate
+from engine.rendering import TranslationPart, join_tokens, model_input, to_pinyin, translate
 from engine.worker import (
     KoreanSpeech, MandarinSpeech, Models, Reading, SpeechDecoder, close_alternatives,
     context_gap, feed, input_language, live_phrases, run,
@@ -196,7 +196,7 @@ class BilingualTests(unittest.TestCase):
         for text in ("There's a lot of rain out here.", "There's a lot of rain out there.",
                      "It's raining heavily outside."):
             with self.subTest(text=text):
-                model.korean.read.return_value = (text, None)
+                model.korean.read.return_value = [TranslationPart(text)]
                 caption = model.caption(None, continuous=True, can_refine=lambda: True)
                 self.assertEqual(caption["english"], text)
                 self.assertEqual(caption["chinese"], "外面雨下得很大。")
@@ -229,7 +229,9 @@ class BilingualTests(unittest.TestCase):
         model.speech.previous = Reading("Look at the menu.", -0.05)
         model.speech.recognize.return_value = "I'm running late."
         model.detect.side_effect = [("ko", 1), ("en", 2), ("ko", 3), ("ko", 4)]
-        model.korean.read.side_effect = [("It's a piece of cake.", None), None, ("It's up to you.", None)]
+        model.korean.read.side_effect = [
+            [TranslationPart("It's a piece of cake.")], None, [TranslationPart("It's up to you.")],
+        ]
         budget = lambda: True
         ko = model.caption(None, continuous=True, can_refine=budget)
         self.assertEqual(ko["chinese"], "这太简单了！")
@@ -330,7 +332,7 @@ class MandarinTests(unittest.TestCase):
         def ending(encoded, can_refine, *, previous, trace):
             trace.readings = [Reading("다.", -0.5)]
             trace.scores = {"<|ko|>": 0.10, "<|zh|>": 0.13}
-            return "All of it.", None
+            return [TranslationPart("All of it.")]
 
         self.model.detect.return_value = "ko", "encoded"
         self.model.language = "ko"
@@ -407,7 +409,7 @@ class MandarinTests(unittest.TestCase):
                 self.assertIsNone(self.recognise("invalid"))
             if interruption == "switch":
                 self.model.detect.return_value = "ko", "encoded"
-                self.model.korean.read.return_value = ("Thank you very much.", None)
+                self.model.korean.read.return_value = [TranslationPart("Thank you very much.")]
                 self.model.caption(self.audio, continuous=True, can_refine=lambda: True)
                 self.model.detect.return_value = "zh", "encoded"
             self.recognise("不会", continuous=interruption != "gap")

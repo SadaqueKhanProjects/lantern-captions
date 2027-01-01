@@ -23,6 +23,7 @@ def fake_models():
     model.fast_english = Mock()
     model.detect = Mock(return_value=("en", None))
     model.language = None
+    model.previous_mandarin = ""
     return model
 
 
@@ -365,6 +366,46 @@ class MandarinTests(unittest.TestCase):
         self.assertEqual(self.speech.recognizer.decode_stream.call_count, 2)
         self.model.korean.to_english.assert_not_called()
         self.model.speech.recognize.assert_not_called()
+
+    def recognise(self, text, continuous=True):
+        self.speech.recognizer.is_ready.side_effect = None
+        self.speech.recognizer.is_ready.return_value = False
+        self.speech.recognizer.get_result.return_value = text
+        return self.model.caption(self.audio, continuous=continuous, can_refine=lambda: True)
+
+    def test_only_the_last_successful_turn_can_inform_a_reply(self):
+        self.recognise("你会跳舞吗")
+        line = self.recognise("不会")
+        self.assertEqual(line["english"], "No.")
+        self.assertEqual(line["sourceText"], "不会")
+        self.assertEqual(line["chinese"], "不会")
+        self.assertEqual(line["pinyin"], to_pinyin("不会"))
+        self.speech.translator.translate_batch.assert_called_once()
+        self.assertEqual(self.model.previous_mandarin, "不会")
+        self.recognise("不会")
+        self.assertEqual(self.speech.translator.translate_batch.call_count, 2)
+
+    def test_only_english_can_use_a_split_sentence(self):
+        self.recognise("我一直希望")
+        line = self.recognise("有更多时间")
+        self.speech.tokenizer.encode.assert_called_with("我一直希望有更多时间", out_type=str)
+        self.assertEqual(self.model.previous_mandarin, "有更多时间")
+        self.assertEqual(line["sourceText"], line["chinese"])
+        self.assertEqual(line["chinese"], "有更多时间")
+        self.assertEqual(line["pinyin"], to_pinyin("有更多时间"))
+
+    def test_gap_failed_caption_or_language_change_breaks_mandarin_context(self):
+        for interruption in ("gap", "failure", "switch"):
+            self.recognise("你会跳舞吗")
+            if interruption == "failure":
+                self.assertIsNone(self.recognise("invalid"))
+            if interruption == "switch":
+                self.model.detect.return_value = "ko", "encoded"
+                self.model.korean.to_english.return_value = "Thank you very much."
+                self.model.caption(self.audio, continuous=True, can_refine=lambda: True)
+                self.model.detect.return_value = "zh", "encoded"
+            self.recognise("不会", continuous=interruption != "gap")
+            self.speech.tokenizer.encode.assert_called_with("不会", out_type=str)
 
     def test_backlog_preserves_traditional_source_and_never_translates_hanzi_twice(self):
         self.speech.decoder.decode.return_value = [Reading("今天 天氣很好", -0.3)]

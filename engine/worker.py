@@ -39,10 +39,12 @@ import numpy as np
 # Repository tests import engine.worker. The isolated bundle starts worker.py
 # directly and must resolve sibling modules from its own Resources directory.
 if __package__:
+    from . import mandarin
     from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from .rendering import join_tokens, to_pinyin, translate
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import mandarin
     from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from rendering import join_tokens, to_pinyin, translate
 
@@ -52,8 +54,8 @@ CONTEXT_GAP = 2.0
 
 
 def context_gap(language):
-    # Korean and Mandarin carry only a language hint across a speaker's
-    # pause. Keep the shorter lifetime for English words and prompts.
+    # Mandarin's one-turn translation context expires with its language
+    # hint. English recognition prompts have a shorter lifetime.
     return 3.0 if language in ("ko", "zh") else CONTEXT_GAP
 
 
@@ -286,7 +288,7 @@ class MandarinSpeech:
         self.tokenizer = tokenizer
         self.translator = translator
 
-    def read(self, audio, encoded, can_refine, finishing, trace):
+    def read(self, audio, encoded, can_refine, finishing, trace, previous=""):
         if can_refine() or finishing():
             stream = self.recognizer.create_stream()
             stream.accept_waveform(RATE, lift_quiet_speech(audio))
@@ -307,23 +309,40 @@ class MandarinSpeech:
         # Whisper can switch between Traditional and Simplified across phrases.
         chinese = self.simplify.convert(raw)
         chinese = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", chinese)
-        # With a final question mark Argos can drop the verb in “想吃什么？”
-        # The question word already carries the intent. Keep the study text intact.
-        model_text = re.sub(r"(?<=[吃喝做]什么)[?？]$", "", chinese)
-        source = self.tokenizer.encode(model_text, out_type=str)
-        # Stop has no playback deadline. Greedy translation can drop the
-        # action from the last question even with a complete transcription.
+        # Stop has no playback deadline. Keep the wider search when draining.
         width = 3 if can_refine() or finishing() else 1
-        result = self.translator.translate_batch(
-            [source], beam_size=width, num_hypotheses=width, max_decoding_length=80,
-            no_repeat_ngram_size=5,
-        )[0]
-        for pieces in result.hypotheses:
-            english = join_tokens(pieces)
-            if ("<unk>" not in english and not HAN.search(english) and not HANGUL.search(english)
-                    and re.search("[A-Za-z0-9]", english)):
-                return chinese, english
-        return None
+        english = self.gloss(chinese, previous, width)
+        return (chinese, english) if english else None
+
+    def gloss(self, chinese, previous, width):
+        """Decode the current turns in one batch. Never wait for future audio."""
+        parts = mandarin.translation_parts(chinese) if width > 1 else [chinese]
+        last_caption = previous
+        lines, inputs, pending = [], [], []
+        for part in parts:
+            reply = mandarin.short_reply(part, previous)
+            if not reply:
+                text = mandarin.model_input(part, previous)
+                text = mandarin.clarify_titles(text, last_caption)
+                inputs.append(self.tokenizer.encode(text, out_type=str))
+                pending.append(len(lines))
+            lines.append(reply)
+            previous = part
+
+        if inputs:
+            results = self.translator.translate_batch(
+                inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80,
+                no_repeat_ngram_size=5,
+            )
+            for index, result in zip(pending, results, strict=True):
+                for pieces in result.hypotheses:
+                    english = join_tokens(pieces)
+                    if ("<unk>" not in english and not HAN.search(english) and not HANGUL.search(english)
+                            and re.search("[A-Za-z0-9]", english)):
+                        lines[index] = english
+                        break
+        # Never silently present only the question if the answer failed.
+        return " ".join(lines) if all(lines) else None
 
 
 class Models:
@@ -360,6 +379,7 @@ class Models:
         )
         self.fast_english = SpeechDecoder(self.multilingual, language="en")
         self.language = None
+        self.previous_mandarin = ""
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
             str(translation / "model"), device="cpu", compute_type="int8", intra_threads=3,
@@ -408,12 +428,14 @@ class Models:
         trace = RecognitionTrace()
         language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
         recognizer = "base.multilingual"
+        prior_chinese = self.previous_mandarin if prior == language == "zh" else ""
+        self.previous_mandarin = ""
         self.language = None
         # A translated line must never bias the next English transcription.
         previous = self.speech.previous if prior == language == "en" else None
         if language == "zh":
             self.speech.previous = None
-            reading = self.mandarin.read(audio, encoded, can_refine, finishing, trace)
+            reading = self.mandarin.read(audio, encoded, can_refine, finishing, trace, prior_chinese)
             if not reading:
                 return None
             chinese, english = reading
@@ -451,6 +473,9 @@ class Models:
             if not chinese:
                 self.speech.previous = None
                 return None
+        if language == "zh":
+            last_turn = mandarin.turns(chinese)[-1]
+            self.previous_mandarin = last_turn if len(last_turn) <= 64 else ""
         self.language = language
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal,
                     sourceLanguage=language, **trace.fields(language, english, recognizer))

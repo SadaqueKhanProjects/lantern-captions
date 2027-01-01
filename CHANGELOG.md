@@ -2,6 +2,12 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.16.1 (build 22)
+
+- Keep both the question and the reply in the English line when Lantern recognises several Mandarin turns together.
+- Use the previous Mandarin turn to clarify short answers, interrupted thoughts and some repeated names and titles. Chinese characters, pinyin and the dictionary still follow the recognised speech.
+- Everything runs offline with the existing models. A language switch, a skipped caption or three seconds of silence breaks the link. Fast exchanges, names and specialised terms can still be mistranslated.
+
 ## 1.16.0 (build 21)
 
 - Choose **Reading settings → Fit below video** and select a window. The subtitle strip follows the player’s lower edge and leaves the picture clear. Exit native full screen first.

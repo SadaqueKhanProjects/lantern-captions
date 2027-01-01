@@ -4,7 +4,7 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$dir/../.." && pwd)"
 reader="$root/.build/video-reader"
 case "${1:-}" in
-    download|make)
+    download|make|speed)
         command=$1
         shift
         exec "$root/.venv/bin/python" "$dir/$command.py" "$@"
@@ -16,7 +16,7 @@ case "${1:-}" in
         exec "$reader" "$@"
         ;;
     *)
-        echo "Usage: $0 download DIR [--language en|ko|confirm] | make INPUT.pcm NEW.mp4 | decode INPUT.mp4 NEW.pcm | play INPUT.mp4 APP_RESOURCES" >&2
+        echo "Usage: $0 download DIR [--language en|ko|confirm] | make INPUT.pcm NEW.mp4 | decode INPUT.mp4 NEW.pcm | play INPUT.mp4 APP_RESOURCES | speed INPUT.mp4 BEFORE_RESOURCES AFTER_RESOURCES [--speeds 1 1.25 1.5 2]" >&2
         exit 2
         ;;
 esac

@@ -17,11 +17,11 @@ RATE = 16_000
 DATASETS = ("en-human", "ko-human")
 
 
-def quick(samples):
-    """Increase tempo without changing pitch."""
+def quick(samples, speed=1.25):
+    """Change tempo without changing pitch."""
     graph = av.filter.Graph()
     source = graph.add_abuffer(sample_rate=RATE, format="fltp", layout="mono")
-    tempo = graph.add("atempo", "1.25")
+    tempo = graph.add("atempo", str(speed))
     sink = graph.add("abuffersink")
     graph.link_nodes(source, tempo, sink)
     graph.configure()

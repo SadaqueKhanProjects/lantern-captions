@@ -2,6 +2,13 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.17.1 (build 24)
+
+- Keep Korean greetings, meal expressions and replies aligned with the rest of a caption. Use the previous turn to distinguish some offers to pay.
+- Translate names and everyday Mandarin separately when they appear together. Keep the English, Mandarin, pinyin and dictionary tied to the assembled caption.
+- Check close translation alternatives for missing times, questions, amounts and negatives. Skip incomplete results when a broken turn cannot be recovered.
+- Reuse the existing offline models. Nuanced Korean conversation remains difficult, especially when a question or speaker is unclear.
+
 ## 1.17.0 (build 23)
 
 - Choose an offline translator for Mandarin names, titles and organisations while keeping the original Mandarin and pinyin on screen.

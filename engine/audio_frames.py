@@ -26,6 +26,7 @@ class Segmenter:
     MAX_FRAMES = 136  # 4.35 seconds
     FIRST_CUT = 94    # search for a soft boundary after 3 seconds
     PAUSE_FRAMES = 3  # 96 ms of non-speech
+    PAUSE_TAIL = 3    # quiet frames kept for the next phrase
     LEVEL_FRAMES = 16  # compare with the preceding half-second
 
     def __init__(self):
@@ -45,8 +46,8 @@ class Segmenter:
 
         # Preserve context across short hesitations. After ~1.4s, take even
         # a short breath as a cue to deliver the caption.
-        if self.trailing_silence >= (10 if n < 44 else 7):
-            return self.cut(n - 3)
+        if self.trailing_silence >= self._pause_length(n):
+            return self.cut(n - self.PAUSE_TAIL)
 
         # On sustained speech the full search window can hold a clear
         # pause for over a second. Accept a short, deep gap once there
@@ -62,6 +63,32 @@ class Segmenter:
             energy = [np.dot(x, x) for x, _, _ in islice(self.frames, start, None)]
             split = min(range(1, len(energy)), key=lambda i: energy[i - 1] + energy[i])
             return self.cut(start + split)
+        return None
+
+    @staticmethod
+    def _pause_length(total):
+        return 10 if total < 44 else 7
+
+    def preview(self):
+        """Copy an already complete prefix without changing the cut or the VAD.
+
+        A confirmed pause leaves three quiet frames for the next phrase.
+        If only those frames are missing we already have the exact samples
+        for recognition. A hesitation or an earlier forced cut can invalidate it.
+        """
+        size = len(self.frames)
+        quiet = self.trailing_silence
+        if quiet < 4 or size - quiet < 5:
+            return None
+        for more in range(1, self.PAUSE_TAIL + 1):
+            if size + more > self.MAX_FRAMES:
+                break
+            if quiet + more >= self._pause_length(size + more):
+                count = size + more - self.PAUSE_TAIL
+                prefix = list(islice(self.frames, count))
+                if sum(voiced for _, voiced, _ in prefix) >= 5:
+                    return np.concatenate([frame for frame, _, _ in prefix])
+                break
         return None
 
     def _deep_pause(self):
@@ -119,7 +146,7 @@ def lift_quiet_speech(audio):
     return audio
 
 
-def phrases(blocks, vad):
+def phrases(blocks, vad, *, on_pause=None):
     segmenter = Segmenter()
     history = np.empty(0, dtype=np.float32)
     for data, ended, boundary in blocks:
@@ -137,6 +164,10 @@ def phrases(blocks, vad):
                 timestamp = ended - max(0, len(samples) - (i + 1) * FRAME) / RATE
                 if phrase := segmenter.push(frame, probability, timestamp):
                     yield phrase
+        if on_pause is not None and not boundary:
+            if (preview := segmenter.preview()) is not None:
+                on_pause(preview)
+                del preview
         if boundary:
             if phrase := segmenter.finish():
                 yield phrase

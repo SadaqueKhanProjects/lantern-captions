@@ -51,6 +51,8 @@ jobs:
         run: |
           resources=".build/Mac Download/Lantern.app/Contents/Resources"
           PYTHONPATH="$resources/packages" "$resources/runtime/bin/python3.11" -B -S -m unittest discover -s engine/tests -v
+      - name: Check packaged translation models in both directions
+        run: scripts/test-translation ".build/Mac Download/Lantern.app/Contents/Resources"
       - name: Check Mandarin lookups and caption history
         run: |
           python3 -m unittest Tests.test_dictionary -v

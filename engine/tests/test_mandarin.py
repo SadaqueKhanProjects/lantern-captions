@@ -8,6 +8,13 @@ from engine.worker import MandarinSpeech
 
 
 class DialogueTests(unittest.TestCase):
+    def test_answers_to_negative_questions_preserve_the_action(self):
+        self.assertEqual(short_reply("对，我不去了。", "你今天不去吗？"), "No, I'm not going.")
+        self.assertEqual(short_reply("我来", "你不来了吗"), "Yes, I am coming.")
+        for answer in ("我不去吗？", "她不去了。", "不喝了。", "不去医院。"):
+            self.assertIsNone(short_reply(answer, "你今天不去吗？"))
+        self.assertIsNone(short_reply("不去。", "他不去吗？"))
+
     def test_answers_need_a_matching_question(self):
         for question, answer, english in [
             ("你会游泳吗", "不会", "No."),
@@ -85,6 +92,22 @@ class GlossTests(unittest.TestCase):
         self.speech.tokenizer.encode.side_effect = lambda text, out_type: [text]
         self.speech.translator = Mock()
         self.batch = self.speech.translator.translate_batch
+
+    def test_named_references_keep_one_model_for_the_whole_caption(self):
+        self.speech.qingyi_tokenizer = tokenizer = Mock()
+        self.speech.qingyi = model = Mock()
+        tokenizer.encode.side_effect = lambda text, out_type: [text]
+        tokenizer.decode.side_effect = lambda pieces: pieces[0]
+        model.translate_batch.return_value = [
+            SimpleNamespace(hypotheses=[[text]]) for text in ["Is Attorney Ma here?", "Not yet."]
+        ]
+        self.assertEqual(self.speech.gloss("马律师在吗？他还没到呢。", "", 3), "Is Attorney Ma here? Not yet.")
+        self.batch.assert_not_called()
+        model.translate_batch.assert_called_once_with(
+            [["<2en>", "马律师在吗？"], ["<2en>", "他还没到呢。"]],
+            beam_size=2, num_hypotheses=2, max_decoding_length=80,
+            repetition_penalty=1.05, no_repeat_ngram_size=4,
+        )
 
     def test_batch_restores_turn_order_and_skips_resolved_answers(self):
         self.batch.return_value = [

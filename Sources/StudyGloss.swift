@@ -60,12 +60,40 @@ enum StudyGloss {
     ]
     private static let soon = "soon / about to"
 
+    // The dictionary omits surname entries. Require a familiar name and title
+    // in direct address so 一张律师名片 still starts with a counting word.
+    private static let surnames = Set(
+        "白高方王黄朱林金钱马石江宋丁周吴李陈张刘赵孙杨许徐郑何任戴梁邓冯蔡陆魏严郭罗沈姚曾崔尹".map(String.init))
+    private static let titles = [
+        "老师": "teacher", "医生": "doctor", "律师": "attorney", "法官": "judge", "教授": "professor",
+        "警官": "detective", "主任": "director", "经理": "manager", "总监": "director"
+    ]
+    private static let koreanNames = ["金": "Kim", "崔": "Choi", "尹": "Yoon"]
+
+    private static func surname(_ word: String, reading: String, sentence: String,
+                                previous: String, after: Substring) -> String? {
+        guard surnames.contains(word), let role = titles[String(after.prefix(2))], !reading.isEmpty,
+              word != "曾" || reading == "zēng", word != "任" || reading == "rén" else { return nil }
+        // A Korean title can also follow a verb, as in 我去问问金律师.
+        // Keep the spoken name in English and the Mandarin reading in pinyin.
+        let addressed = ["", "请问", "谢谢", "麻烦", "您好", "你好"].contains(previous)
+        if addressed || previous == "问" || previous == "问问",
+           let name = koreanNames[word], sentence.contains(" \(role) \(name.lowercased()) ") {
+            return name
+        }
+        guard addressed else { return nil }
+        return reading.folding(options: .diacriticInsensitive, locale: nil).capitalized
+    }
+
     // Only inspect the adjacent run of Chinese. A preceding clause or another
     // occurrence of the same character can have a different grammatical role.
     static func explain(_ word: String, reading: String, sentence: String,
                         before: ArraySlice<CaptionWord>, after: Substring) -> String? {
         let previous = before.last?.characters ?? ""
         let prior = before.dropLast().last?.characters ?? ""
+        if let name = surname(word, reading: reading, sentence: sentence, previous: previous, after: after) {
+            return "\(name) (surname)"
+        }
         if takesObject.contains(previous), let object = objects[word] { return object }
         switch (word, reading) {
         case ("我", _) where previous.isEmpty: return "I"

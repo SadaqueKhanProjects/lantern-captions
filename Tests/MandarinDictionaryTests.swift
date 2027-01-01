@@ -83,6 +83,34 @@ import Foundation
         precondition(StudyGloss.wordOrder(mixed) == "Wi-Fi · password · at · television · on · 20.5 · yuan · 8:30")
         let name = try await words("Alex今天去。", "Alex jīn tiān qù。")
         precondition(StudyGloss.wordOrder(name) == "Alex · today · go")
+        let address = try await words("张律师，一张票。", "Zhāng lǜ shī， yī zhāng piào。", "Lawyer Zhang, one ticket.")
+        precondition(address.map(\.characters) == ["张", "律师", "一", "张", "票"])
+        precondition(address.allSatisfy { $0.pinyinRange != nil })
+        precondition(address[0].pinyin == "zhāng" && address[0].pinyinRange != address[3].pinyinRange)
+        precondition(address[0].meanings.first == "Zhang (surname)")
+        precondition(StudyGloss.wordOrder(address) == "Zhang · lawyer · one · [classifier] · ticket")
+        let card = try await words("一张律师名片。", "Yī zhāng lǜ shī míng piàn。")
+        precondition(card[1].meanings.first == "counting word for flat objects")
+        let taught = try await words("我曾教授英语。", "Wǒ céng jiāo shòu yīng yǔ。", "I once taught English.")
+        precondition(StudyGloss.wordOrder(taught) == "I · once · teach · English")
+        let job = try await words("任律师一职。", "Rèn lǜ shī yī zhí。")
+        precondition(job.first?.meanings.first != "Ren (surname)")
+        let former = try await words("曾教授英语。", "Céng jiāo shòu yīng yǔ。")
+        precondition(former.first?.meanings.first == "once")
+        for (chinese, pinyin, english, order) in [
+            ("曾教授。", "Zēng jiào shòu。", "Professor Zeng.", "Zeng · professor"),
+            ("谢谢任律师。", "Xiè xie rén lǜ shī。", "Thank you, Lawyer Ren.", "thank you · Ren · lawyer"),
+            ("金律师。", "Jīn lǜ shī。", "Lawyer Jin.", "Jin · lawyer"),
+            ("金律师。", "Jīn lǜ shī。", "Attorney Kim.", "Kim · lawyer"),
+            ("尹教授。", "Yǐn jiào shòu。", "Professor Yoon.", "Yoon · professor"),
+            ("崔法官。", "Cuī fǎ guān。", "Judge Choi.", "Choi · judge"),
+        ] {
+            let title = try await words(chinese, pinyin, english)
+            precondition(title.allSatisfy { $0.pinyinRange != nil })
+            precondition(StudyGloss.wordOrder(title) == order)
+        }
+        let ask = try await words("我去问问金律师。", "Wǒ qù wèn wèn jīn lǜ shī。", "I'll ask Attorney Kim.")
+        precondition(ask.contains { $0.pinyin == "jīn" && $0.meanings.first == "Kim (surname)" })
         let unknown = try await words("Alex 8:30", "Alex 8:30")
         precondition(StudyGloss.wordOrder(unknown) == nil)
         for reading in ["Méi shìr， kuài diǎnr！", "Méi shì er， kuài diǎn er！"] {

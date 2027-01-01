@@ -57,6 +57,42 @@ class RouteTests(unittest.TestCase):
         self.korean("어디세요?")
         self.assertNotEqual(self.korean("집이에요.", clear=False)["chinese"], "我在家。")
 
+    def test_mixed_korean_batches_only_unresolved_turns_and_preserves_both_lines(self):
+        speech = self.model.korean
+        speech.tokenizer.encode.side_effect = lambda text, out_type: [text]
+        speech.translator.translate_batch.return_value = [
+            fake_result("It's raining."), fake_result("I have to go."),
+        ]
+        self.model.translator.translate_batch.return_value = [
+            fake_result("下雨了。"),
+        ]
+        original = "비가 와요. 잘 먹었습니다. 가야 해요."
+        line = self.korean(original)
+        self.assertEqual(line["sourceText"], original)
+        self.assertEqual(line["english"], "It's raining. Thanks for the meal. I have to go.")
+        self.assertEqual(line["chinese"], "下雨了。谢谢招待。我得走了。")
+        self.assertEqual(line["pinyin"], to_pinyin(line["chinese"]))
+        self.assertIsNone(line["literal"])
+        self.assertEqual(speech.translator.translate_batch.call_args.args[0],
+                         [["비가 와요.", "</s>"], ["가야 해요.", "</s>"]])
+        self.assertEqual(self.model.translator.translate_batch.call_count, 1)
+        self.assertEqual(self.model.previous_turn, "가야 해요.")
+
+    def test_korean_question_can_be_in_the_same_caption_or_the_last_turn(self):
+        joined = self.korean("안녕하세요. 지금 어디세요? 집이에요.")
+        self.assertEqual(joined["english"], "Hello. Where are you now? I'm at home.")
+        self.assertEqual(joined["chinese"], "您好。您现在在哪儿？我在家。")
+        self.korean("안녕하세요. 지금 어디세요?")
+        self.assertEqual(self.korean("회사예요.")["chinese"], "我在公司。")
+        self.model.korean.translator.translate_batch.assert_not_called()
+        self.model.translator.translate_batch.assert_not_called()
+
+    def test_a_broken_korean_pivot_cannot_leave_only_the_greeting(self):
+        self.model.korean.translator.translate_batch.return_value = [fake_result("<unk>")]
+        self.assertIsNone(self.korean("안녕하세요. 눈이 옵니다."))
+        self.assertEqual(self.model.previous_turn, "")
+        self.model.translator.translate_batch.assert_not_called()
+
     def test_short_clear_english_guides_translation_without_seeding_recognition(self):
         self.model.detect = Mock(return_value=("en", None))
         self.model.translator.translate_batch.return_value = [fake_result("你还好吗")]

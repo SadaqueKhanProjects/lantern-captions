@@ -9,11 +9,28 @@ import re
 # These expressions depend on the social situation. For example, the future
 # ending in 잘 먹겠습니다 announces the start of a meal, not a future plan.
 _LINES = {
+    "안녕하세요": ("Hello.", "您好。"),
+    "안녕하십니까": ("Hello.", "您好。"),
+    "감사합니다": ("Thank you.", "谢谢您。"),
+    "고맙습니다": ("Thank you.", "谢谢您。"),
+    "고마워": ("Thanks.", "谢谢。"),
+    "미안해": ("Sorry.", "对不起。"),
+    "미안해요": ("I'm sorry.", "对不起。"),
+    "다녀왔어": ("I'm back!", "我回来啦！"),
+    "다녀왔어요": ("I'm back!", "我回来了！"),
+    "오랜만이다": ("Long time no see!", "好久不见！"),
+    "고마워요": ("Thanks.", "谢谢。"),
+    "실례합니다": ("Excuse me.", "打扰一下。"),
+    "죄송합니다": ("I'm sorry.", "对不起。"),
+    "어서오세요": ("Welcome!", "欢迎！"),
+    "맛있게드세요": ("Enjoy your meal.", "请慢用。"),
     "눈치좀챙겨": ("Read the room.", "有点眼力见儿吧。"),
     "눈치좀차려": ("Read the room.", "有点眼力见儿吧。"),
     "아무렇지도않은척하지마": ("Don't pretend you're fine.", "别装作没事。"),
     "배고파요": ("I'm hungry.", "我饿了。"),
     "잘먹겠습니다": ("Thanks for the food!", "谢谢，我开动了。"),
+    "잘먹었어": ("Thanks for the meal.", "谢谢招待。"),
+    "잘먹었어요": ("Thanks for the meal.", "谢谢招待。"),
     "잘먹었습니다": ("Thanks for the meal.", "谢谢招待。"),
     "안녕히가세요": ("Take care on your way.", "您慢走。"),
     "안녕히계세요": ("Goodbye.", "再见。"),
@@ -47,6 +64,18 @@ _PLACES = {"집": ("home", "家"), "회사": ("work", "公司"), "학교": ("sch
 
 
 def _reply(answer, previous):
+    # 사다 (buy) and 살다 (live) share 살게. Only treat it as an
+    # offer to pay in a meal context with an explicit first-person payer.
+    meal = re.fullmatch(r"잘먹(?:었습니다|었어|었어요)[.!。！]*", previous)
+    offer = re.fullmatch(r"(다음에[는]?|다음엔|이번에[는]?|이번엔|오늘은)?(?:내가|제가)살게요?", answer)
+    if meal and offer:
+        when = offer[1] or ""
+        if when.startswith("다음"):
+            return "It's on me next time.", "下次我请客。"
+        if when.startswith("오늘"):
+            return "It's on me today.", "今天我请客。"
+        return "It's on me this time.", "这次我请客。"
+
     # A location on its own can label a place. Only a preceding "Where
     # are you?" licenses the implied "I'm at ..." in the answer.
     if _WHERE.fullmatch(previous.rstrip("?？.")):
@@ -87,7 +116,7 @@ def interpret(text: str, previous: str = "") -> tuple[str, str] | None:
     if where:
         return ("Where are you now?", "您现在在哪儿？") if where[1] else ("Where are you?", "您在哪儿？")
     # A greeting can end with rising intonation even in direct address.
-    if ("?" in current or "？" in current) and not re.fullmatch(r"[가-힣]+님[,，]?안녕하세요", body):
+    if ("?" in current or "？" in current) and not re.fullmatch(r"(?:[가-힣]+님[,，]?)?안녕(?:하세요|하십니까)", body):
         return None  # 네? asks for clarification. It is not an affirmative.
     if body in _LINES:
         return _LINES[body]
@@ -105,3 +134,27 @@ def interpret(text: str, previous: str = "") -> tuple[str, str] | None:
         role, title = _TITLES[request[2]]
         return f"I'll ask {role} {name}.", f"我去问问{hanzi}{title}。"
     return _reply(body, "".join(previous.split()))
+
+
+def turns(text):
+    """Only split clear sentence endings between Korean phrases, never decimals."""
+    parts = re.split(r"(?<=[가-힣][?!。.！？])\s*(?=[가-힣])", text)
+    return parts if len(parts) <= 3 else [text]
+
+
+def plan(text, previous):
+    """Keep model context intact unless at least one turn can be resolved locally."""
+    items = []
+    for part in turns(text):
+        items.append((part, interpret(part, previous)))
+        previous = part
+    # Two complete questions are easily collapsed into a single reply.
+    questions = len(items) > 1 and all(part.endswith(("?", "？")) for part, _ in items)
+    return items if questions or any(pair for _, pair in items) else [(text, None)]
+
+
+def model_input(text):
+    # Whisper often puts a full stop after a polite question.
+    if text.rstrip(".").endswith(("시겠어요", "실래요", "까요", "습니까")):
+        return text.rstrip(".") + "?"
+    return text

@@ -102,7 +102,7 @@ Click **Start listening** as usual. Lantern detects the language of each phrase,
 
 For spoken Mandarin, **From Mandarin** marks the English translation. The characters follow the original Mandarin wording in Simplified Chinese. Pinyin, the dictionary and the word-order note all use that same text. For example, 我想喝一杯咖啡 appears with *Wǒ xiǎng hē yī bēi kā fēi* and “I want a cup of coffee.” You can hide the translation with **Immersion**. This mode recognises spoken Mandarin. Cantonese and other Chinese languages are outside its scope.
 
-Lantern can use the last Mandarin turn to understand a short reply or finish an interrupted thought. For example, after 你会游泳吗 (“Can you swim?”), 不会 reads as “No.” A pause of three seconds or a language switch clears the link. Lantern selects a second translator when it spots signs of a name, title, organisation or brand. See the [translation comparison](docs/translation-evaluation.md) for the test results and remaining errors.
+Lantern can use the last Mandarin turn to understand a short reply or finish an interrupted thought. For example, after 你会游泳吗 (“Can you swim?”), 不会 reads as “No.” A pause of three seconds or a language switch clears the link. Lantern can use a specialist translator for names and titles while translating the rest of the caption as everyday conversation. For instance, the dictionary can show 张 as the surname Zhang in 张律师 and as a counting word in 一张票. See the [translation comparison](docs/translation-evaluation.md) for the test results and remaining errors.
 
 <img src="docs/mandarin.png" width="652" alt="Simulated Mandarin study caption with 你决定吧, tone-marked pinyin, English, a word-order note and a dictionary">
 
@@ -112,7 +112,7 @@ For Korean dialogue, **From Korean** marks a translated English line. The dictio
 
 Lantern uses the wording of the previous line to interpret a short answer. For example, “I’m good” after “Need a ride?” becomes 不用了，谢谢 (“No thanks”). After “You okay?” it becomes 我很好 (“I'm fine”). A clear Korean expression like 잘 먹겠습니다 before a meal can go directly to 谢谢，我开动了 and “Thanks for the food!”
 
-Everything runs on your Mac. Most Korean lines still pass through English, so a mistake in either translation can affect the Mandarin. Very short replies, rapid switches inside one sentence, simultaneous voices and music can confuse recognition. Lantern sees at most one earlier turn for translation. It can miss humour or get a name or speaker wrong.
+When a greeting and another sentence arrive together, Lantern can keep the greeting intact while translating the next sentence separately. The two lines stay in their original order. Everything runs on your Mac. Most Korean lines still pass through English, so a mistake in either translation can affect the Mandarin. Very short replies, rapid switches inside one sentence, simultaneous voices and music can confuse recognition. Lantern sees at most one earlier turn for translation. It can miss humour or get a name or speaker wrong.
 
 ## Choose how to study
 

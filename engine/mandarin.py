@@ -106,7 +106,7 @@ INTENT = re.compile(r"我(?:们)?(?:一直)?(?:都)?(?:非常[地的]?)?(?:想�
 TITLES = {"老师": "Teacher", "医生": "Doctor", "律师": "Lawyer", "法官": "Judge", "教授": "Professor"}
 SURNAME = "[白高方王黄朱林金钱马石江宋丁周吴李陈张刘赵孙杨许徐郑何任戴梁邓冯蔡陆魏严郭罗沈姚曾]"
 NAME = re.compile(rf"({SURNAME})(老师|医生|律师|法官|教授)")
-# Choose once per caption so a name has one rendering across multiple turns.
+# A title or possible name selects the specialist for this turn.
 # Avoid treating an ambiguous surname by itself as evidence of a person.
 NAMED_REFERENCE = re.compile(
     rf"{SURNAME}(?:先生|女士|小姐|警官|主任|经理|总监)"
@@ -115,8 +115,10 @@ NAMED_REFERENCE = re.compile(
 )
 
 
-def prefer_qingyi(text):
-    return bool(NAME.search(text) or NAMED_REFERENCE.search(text))
+def prefer_qingyi(text, *, linked=False):
+    # Keep a follow-up pronoun on the same route as its named antecedent.
+    return bool(NAME.search(text) or NAMED_REFERENCE.search(text)
+                or (linked and text.startswith(("他", "她", "它", "这位", "那位"))))
 
 
 # 曾 and 任 have different readings as family names. Before 教授 they

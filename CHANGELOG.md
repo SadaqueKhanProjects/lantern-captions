@@ -2,6 +2,12 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.17.0 (build 23)
+
+- Choose an offline translator for Mandarin names, titles and organisations while keeping the original Mandarin and pinyin on screen.
+- Handle more English offers and idioms, Korean greetings and honorifics, and short answers using the preceding line. QuickMT now translates general Korean dialogue into English.
+- Keep the previous line in memory only briefly. Language changes and pauses reset the link. The added models make the download larger. Fast speech, sarcasm and specialist vocabulary can still give unreliable results.
+
 ## 1.16.1 (build 22)
 
 - Keep both the question and the reply in the English line when Lantern recognises several Mandarin turns together.

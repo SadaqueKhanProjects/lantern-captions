@@ -102,7 +102,7 @@ Click **Start listening** as usual. Lantern detects the language of each phrase,
 
 For spoken Mandarin, **From Mandarin** marks the English translation. The characters follow the original Mandarin wording in Simplified Chinese. Pinyin, the dictionary and the word-order note all use that same text. For example, 我想喝一杯咖啡 appears with *Wǒ xiǎng hē yī bēi kā fēi* and “I want a cup of coffee.” You can hide the translation with **Immersion**. This mode recognises spoken Mandarin. Cantonese and other Chinese languages are outside its scope.
 
-Lantern can use the last Mandarin turn to understand a short reply or finish an interrupted thought. For example, after 你会游泳吗 (“Can you swim?”), 不会 reads as “No.” A pause of three seconds or a language switch clears the link. The [dialogue evaluation](docs/mandarin-dialogue.md) covers examples and remaining errors.
+Lantern can use the last Mandarin turn to understand a short reply or finish an interrupted thought. For example, after 你会游泳吗 (“Can you swim?”), 不会 reads as “No.” A pause of three seconds or a language switch clears the link. Lantern selects a second translator when it spots signs of a name, title, organisation or brand. See the [translation comparison](docs/translation-evaluation.md) for the test results and remaining errors.
 
 <img src="docs/mandarin.png" width="652" alt="Simulated Mandarin study caption with 你决定吧, tone-marked pinyin, English, a word-order note and a dictionary">
 
@@ -110,7 +110,9 @@ For Korean dialogue, **From Korean** marks a translated English line. The dictio
 
 <img src="docs/korean.png" width="652" alt="Learning mode showing a Korean line translated to Why did you lie to me, with Mandarin, pinyin and the Mandarin dictionary">
 
-The speech and translation models run on your Mac. Very short replies, rapid switches inside one sentence, simultaneous voices and music can confuse detection. Korean passes through English on the way to Mandarin, so a mistake in either step can affect the final caption.
+Lantern uses the wording of the previous line to interpret a short answer. For example, “I’m good” after “Need a ride?” becomes 不用了，谢谢 (“No thanks”). After “You okay?” it becomes 我很好 (“I'm fine”). A clear Korean expression like 잘 먹겠습니다 before a meal can go directly to 谢谢，我开动了 and “Thanks for the food!”
+
+Everything runs on your Mac. Most Korean lines still pass through English, so a mistake in either translation can affect the Mandarin. Very short replies, rapid switches inside one sentence, simultaneous voices and music can confuse recognition. Lantern sees at most one earlier turn for translation. It can miss humour or get a name or speaker wrong.
 
 ## Choose how to study
 
@@ -234,15 +236,15 @@ Fast dialogue, accents, overlapping voices and background music can cause omissi
 ## How it works
 
 1. [SystemAudio.swift](Sources/SystemAudio.swift) converts playback to signed 16 kHz mono PCM. [CaptionWorker.swift](Sources/CaptionWorker.swift) sends it to the worker without blocking the capture callback.
-2. [audio_frames.py](engine/audio_frames.py) uses Silero to find speech. In [worker.py](engine/worker.py), multilingual Whisper base detects the source language and reuses the same audio features to transcribe Korean. OPUS-MT translates Korean to English. English speech still uses Whisper base.en. English and Korean share the Argos English-to-Chinese model. Mandarin uses [X-ASR](https://huggingface.co/GilgameshWind/X-ASR-zh-en) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), OpenCC for Simplified Chinese and Argos Chinese-to-English. For all three paths, [rendering.py](engine/rendering.py) uses pypinyin to generate tone-marked syllables. [conversation.py](engine/conversation.py) handles common expressions and their explanations. For other sentences the worker can simplify an idiom before translation and favour conversational phrasing among closely scored alternatives.
+2. [audio_frames.py](engine/audio_frames.py) uses Silero to find speech. [worker.py](engine/worker.py) detects the language with multilingual Whisper, then applies the [source-specific translation rules](docs/architecture.md#from-speech-to-study-text). English uses Whisper base.en and [conversation.py](engine/conversation.py). Korean uses multilingual Whisper, [korean.py](engine/korean.py) and QuickMT. Mandarin uses [X-ASR](https://huggingface.co/GilgameshWind/X-ASR-zh-en) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), OpenCC and [mandarin.py](engine/mandarin.py). Argos and QingYi translate between English and Chinese. [rendering.py](engine/rendering.py) derives tone-marked pinyin from the final Mandarin.
 3. [Session.swift](Sources/Session.swift) handles start, stop, errors and temporary captions. [ListeningLimit.swift](Sources/ListeningLimit.swift) enforces the hourly cutoff in the audio callback. [TranscriptStore.swift](Sources/TranscriptStore.swift) handles migration of older files. [CurrentCaption.swift](Sources/CurrentCaption.swift) shows the current sentence and its timestamp.
 4. [MandarinDictionary.swift](Sources/MandarinDictionary.swift) uses the Mac’s Chinese word tokenizer and a local read-only SQLite index. The [dictionary builder](scripts/dictionary.py) converts a verified snapshot of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) by MDBG and its contributors. The adapted dictionary data is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with [attribution and a description of changes](Resources/Notices/CC-CEDICT.txt). Lookup works offline and sends no captions to a server.
 
-[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c), [multilingual Whisper](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66), the [INT8 conversion](https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d) of [Helsinki-NLP OPUS-MT Korean to English](https://huggingface.co/Helsinki-NLP/opus-mt-ko-en) and both directions of Argos Chinese–English 1.9. The Korean model uses the Apache 2.0 licence. See the [bundled notices](Resources/Notices/README.txt). The Argos package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS models are licensed under CC BY 4.0. Their attribution is retained in `models/translate/README.md` and `models/mandarin/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
+[Model setup](scripts/models.py) pins the [English Whisper conversion](https://huggingface.co/Systran/faster-whisper-base.en/tree/3d3d5dee26484f91867d81cb899cfcf72b96be6c), [multilingual Whisper](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66), the [INT8 conversion](https://huggingface.co/value-productions/quickmt-ko-en-int8/tree/b56ae67661cc5d662eb8ebee528adc998cd671b3) of [QuickMT Korean to English](https://huggingface.co/quickmt/quickmt-ko-en), [QingYi-MT-140M](https://huggingface.co/maximeIci/QingYi-MT-140M/tree/771fd312d54e50d406773ac18e44c28de602ebff) and both directions of Argos Chinese–English 1.9. See the [bundled notices](Resources/Notices/README.txt). The Argos package credits Jörg Tiedemann and Santhosh Thottingal, *OPUS-MT — Building open translation services for the World* (EAMT 2020). The original OPUS models are licensed under CC BY 4.0. Their attribution is retained in `models/translate/README.md` and `models/mandarin/README.md`. Models and dependencies have their own licences and are excluded from the source repository.
 
 ## Verification
 
-Run these checks after setup and build. Rebuild after engine changes so the packaged tests exercise the latest code. `scripts/test-history` includes synthetic audio conversion, session, mode, migration and export checks. The playback test streams synthetic English through the Swift pipes and packaged models. The three-language test uses the local Samantha, Yuna and Tingting voices to check all six switch directions, Mandarin source text, English meaning and tone-marked pinyin through a single packaged worker. Both tests run silently and require no system audio capture.
+Run these checks after setup and build. Rebuild after engine changes so the packaged tests exercise the latest code. `scripts/test-history` includes synthetic audio conversion, session, mode, migration and export checks. The playback test streams synthetic English through the Swift pipes and packaged models. The three-language test uses the local Samantha, Yuna and Tingting voices to check all six switch directions, Mandarin source text, English meaning and tone-marked pinyin through a single packaged worker. Both tests run silently and require no system audio capture. The translation check exercises the bundled models with invented text, including named references and the reverse translation direction.
 
 ```sh
 .venv/bin/python -m unittest discover -s engine/tests -v
@@ -252,6 +254,7 @@ scripts/test-history
 codesign --verify --strict .build/Lantern.app
 scripts/test-playback
 scripts/test-korean
+scripts/test-translation
 ```
 
 For a separate English accuracy check, run `.venv/bin/python -m Tests.evaluate_speech`. This generates 40 original lines in pairs at 165–240 words per minute using local macOS voices. It needs Samantha, Daniel, Karen, Moira, Rishi and Tessa. It uses Kate (Enhanced) if installed. Twelve lines include deterministic background noise. The script counts insertions, deletions and substitutions across 375 reference words, ignoring capitalisation and most punctuation. It counts differences such as “seven” and “7”. Voice versions and model runtimes can change results.
@@ -273,6 +276,7 @@ scripts/test-history
 scripts/test-dictionary "$app/Contents/Resources/Dictionary.sqlite3"
 scripts/test-playback "$app/Contents/Resources"
 scripts/test-korean "$app/Contents/Resources"
+scripts/test-translation "$app/Contents/Resources"
 ```
 
 To check live capture after granting access, play English dialogue, switch to Korean, then Mandarin and back to English. Confirm that the waveform reacts, the source label follows the speech and the dictionary still follows the latest Mandarin sentence. Check the final phrase after Stop, then use New session to start with an empty window.

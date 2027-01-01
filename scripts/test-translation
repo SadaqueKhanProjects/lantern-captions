@@ -1,0 +1,27 @@
+#!/bin/bash
+# Exercise both translation directions with the actual bundled weights.
+# The playback tests cover recognition, including the Korean model.
+set -euo pipefail
+cd "${1:-.build/Lantern.app/Contents/Resources}"
+python=runtime/bin/python3.11
+if [[ ! -x "$python" ]]; then
+    python=$(cat python-path)
+fi
+"$python" -I -B -S - <<'PY'
+from pathlib import Path
+import re
+import sys
+
+sys.path[:0] = [str(Path.cwd()), str(Path("packages").resolve())]
+from worker import Models
+
+speech = Models(Path("models")).mandarin
+named = speech.gloss("张教授今天不来了。", "", 3)
+ordinary = speech.gloss("我今天想喝茶。", "", 3)
+repair = speech.repair_chinese(["We have time tomorrow."])[0]
+assert named and re.search(r"Professor Zhang", named, re.I), named
+assert re.search(r"won['’]t|not|isn['’]t", named, re.I), named
+assert ordinary and "tea" in ordinary.lower(), ordinary
+assert repair and "明天" in repair and "时间" in repair, repair
+print("Packaged Mandarin model routing and bilingual repair passed.")
+PY

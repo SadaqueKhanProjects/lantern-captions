@@ -29,16 +29,28 @@ MULTILINGUAL_FILES = {
     "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
     "model.bin": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9",
 }
-KOREAN = (
-    "https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/resolve/"
-    "c4244f86b2e687bc6c66d55ea188e217bf304a9d/"
+QUICKMT = (
+    "https://huggingface.co/value-productions/quickmt-ko-en-int8/resolve/"
+    "b56ae67661cc5d662eb8ebee528adc998cd671b3/"
 )
-KOREAN_FILES = {
-    "config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
-    "model.bin": "777822da53524112be3b198dfbe59026d4de04f68175d1ba1ddfd9d0361c4cca",
-    "shared_vocabulary.json": "598510ee69f4cbdaeed42f5a583f0a1260b175199a277ef79b2504ffac1565de",
-    "source.spm": "c9496f7c2be9aecb84c751ae9f35a875915dde8e3892f652a5c76811ab2a0f49",
-    "README.md": "0d20c49fe1276f5b932abfdf3fca9e97b1a1d14cef02b31b512dfdd077811a8e",
+QUICKMT_FILES = {
+    "README.md": "82d1c434b5a2f0338899cba19f73addc8cdb9d42a03aaeca4a0dcd06d66961ab",
+    "config.json": "66edc5d58ceb812a41b4b784497001f815c35400884f40984b19de29e1bc3d69",
+    "model.bin": "0fca1461d4b64b4db8e4e5f3cda523c67f31dd3e88f477df7046c7f748b53474",
+    "source_vocabulary.json": "221124bae5c4ff8fbfc38ff190cc7bf933fc3e52090f34954e75851194a508c7",
+    "src.spm.model": "70eb68076fe5c8ae7d8b7370aee0a8e713d3dd280d0359a4cfae3890313502dd",
+    "target_vocabulary.json": "23a27f7d11e6c0086ffc298962c0dbbf8a3e0082d70db37a5dbb3e7e83d64b1b",
+    "tgt.spm.model": "ec0fe572b92a529c3fcd8d411f39667ae3cb83ad1a4e41c75f4ad48ea99f5925",
+}
+QINGYI = (
+    "https://huggingface.co/maximeIci/QingYi-MT-140M/resolve/"
+    "771fd312d54e50d406773ac18e44c28de602ebff/"
+)
+QINGYI_FILES = {
+    "config.json": "f58dee050c641f595c14d9b45fca84206ced9d5220bb71ba4b1fc3670db51e14",
+    "model.bin": "27684505978dfa1aa7f2a2dd391e7183111c5a65fb328b561b47b9c966291025",
+    "shared_vocabulary.json": "5c51598c7c03b9959f916a798613f1f2871478711e8e2a9cd66ef7430fa25641",
+    "spm.model": "566aedad5a9b2d88596f81169bd4a764fd9e50eb58295fb314a29365ce606403",
 }
 X_ASR = "sherpa-onnx-x-asr-960ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
 X_ASR_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{X_ASR}.tar.bz2"
@@ -52,7 +64,8 @@ X_ASR_FILES = {
 HUB_MODELS = {
     "whisper": (WHISPER, WHISPER_FILES),
     "multilingual": (MULTILINGUAL, MULTILINGUAL_FILES),
-    "korean": (KOREAN, KOREAN_FILES),
+    "quickmt-ko-en": (QUICKMT, QUICKMT_FILES),
+    "qingyi": (QINGYI, QINGYI_FILES),
     "sherpa-licenses": ("https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/", {
         "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
         "ThirdPartyNotices.txt": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
@@ -151,6 +164,34 @@ def install(root):
                 (temp / name).replace(translation / name)
 
 
+# Only a reused development bundle can contain the previous Korean model.
+# Accept the exact files shipped in 1.16.1. Never prune a model cache.
+RETIRED = {
+    "korean/config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+    "korean/model.bin": "777822da53524112be3b198dfbe59026d4de04f68175d1ba1ddfd9d0361c4cca",
+    "korean/shared_vocabulary.json": "598510ee69f4cbdaeed42f5a583f0a1260b175199a277ef79b2504ffac1565de",
+    "korean/source.spm": "c9496f7c2be9aecb84c751ae9f35a875915dde8e3892f652a5c76811ab2a0f49",
+    "korean/README.md": "0d20c49fe1276f5b932abfdf3fca9e97b1a1d14cef02b31b512dfdd077811a8e",
+}
+
+
+def retired_files(destination, manifest):
+    if destination.is_symlink():
+        raise ValueError(f"Unexpected models directory symlink: {destination}")
+    stale = []
+    for path in destination.rglob("*"):
+        relative = path.relative_to(destination)
+        if not path.is_symlink():
+            if path.is_dir() or relative in manifest:
+                continue
+            digest = RETIRED.get(relative.as_posix())
+            if digest and verified(path, digest):
+                stale.append(path)
+                continue
+        raise ValueError(f"Unexpected bundled model file: {path}. Use a fresh build directory.")
+    return stale
+
+
 def bundle(root, destination):
     """Copy only checksum-pinned runtime files and model credits on both Macs."""
     install(root)
@@ -159,19 +200,17 @@ def bundle(root, destination):
     groups.update({group: files for group, (_, _, files) in ARGOS_MODELS.items()})
     manifest = {Path(group) / name: digest
                 for group, files in groups.items() for name, digest in files.items()}
-    # Reused development bundles may contain unexpected or stale assets.
-    # Leave unknown files untouched and keep them out of signed builds.
-    if destination.is_symlink():
-        raise ValueError(f"Unexpected models directory symlink: {destination}")
-    for path in destination.rglob("*"):
-        if path.is_symlink() or (not path.is_dir() and path.relative_to(destination) not in manifest):
-            raise ValueError(f"Unexpected bundled model file: {path}. Use a fresh build directory.")
+    if destination.resolve() == root.resolve():
+        raise ValueError("The bundle and download cache must be separate")
+    stale = retired_files(destination, manifest)
     for relative, digest in manifest.items():
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / relative, target)
         if not verified(target, digest):
             raise ValueError(f"Unexpected SHA-256 checksum for {relative}")
+    for path in stale:
+        path.unlink()
 
 
 if __name__ == "__main__":
@@ -187,4 +226,4 @@ if __name__ == "__main__":
             install(root)
     except (OSError, ValueError, BadZipFile, tarfile.TarError) as exc:
         raise SystemExit(f"Model setup failed: {exc}. Rerun setup to retry.") from exc
-    print("Verified Whisper base.en and base, X-ASR, Korean to English OPUS-MT and both Chinese/English Argos models.")
+    print("Verified Whisper base.en and base, X-ASR, QuickMT, QingYi and both Chinese/English Argos models.")

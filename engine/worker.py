@@ -39,11 +39,12 @@ import numpy as np
 # Repository tests import engine.worker. The isolated bundle starts worker.py
 # directly and must resolve sibling modules from its own Resources directory.
 if __package__:
-    from . import mandarin
+    from . import korean, mandarin
     from .audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from .rendering import join_tokens, to_pinyin, translate
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import korean
     import mandarin
     from audio_frames import BATCH, RATE, Phrase, lift_quiet_speech, pad_features, pcm_blocks, phrases, speech_features
     from rendering import join_tokens, to_pinyin, translate
@@ -54,8 +55,8 @@ CONTEXT_GAP = 2.0
 
 
 def context_gap(language):
-    # Mandarin's one-turn translation context expires with its language
-    # hint. English recognition prompts have a shorter lifetime.
+    # Source context expires with the language hint. English also uses
+    # the shorter gap for its separate recognition prompt.
     return 3.0 if language in ("ko", "zh") else CONTEXT_GAP
 
 
@@ -236,42 +237,63 @@ def input_language(scores, previous, seconds):
     return "en"
 
 
-class KoreanSpeech:
-    """Translate Korean speech via English for the Mandarin study line."""
+def english_candidate(result, tokenizer=None):
+    """Use the target vocabulary. A decoded unknown can look like valid text."""
+    for pieces in result.hypotheses:
+        if any(piece in ("<unk>", "<2zh>", "<2en>") for piece in pieces):
+            continue
+        line = tokenizer.decode(pieces).strip() if tokenizer else join_tokens(pieces)
+        # QuickMT sometimes adds a decorative emoji to a spoken thanks.
+        line = re.sub(r"[\u2600-\u27bf\U0001f300-\U0001faff\ufe0f]+$", "", line).strip()
+        if (line and "�" not in line and "⁇" not in line and not HAN.search(line) and not HANGUL.search(line)
+                and re.search("[A-Za-z0-9]", line)):
+            return line
+    return None
 
-    def __init__(self, whisper, tokenizer, translator):
+
+class KoreanSpeech:
+    """Resolve supported Korean speech acts before the English pivot."""
+
+    def __init__(self, whisper, tokenizer, target, translator):
         self.decoder = SpeechDecoder(whisper, language="ko")
         self.tokenizer = tokenizer
+        self.target = target
         self.translator = translator
 
-    def to_english(self, encoded, can_refine, *, trace=None):
+    @staticmethod
+    def confident(reading):
+        return reading.clear_speech and reading.score >= -0.65
+
+    def read(self, encoded, can_refine, *, previous="", trace=None):
         readings = self.decoder.decode(encoded, 3 if can_refine() else 1)
         if trace is not None:
             trace.readings = readings
         if not readings or not HANGUL.search(readings[0].text):
             return None
         text = readings[0].text
+        if self.confident(readings[0]):
+            direct = korean.interpret(text, previous)
+            if direct:
+                return direct
+
         # Polite offers and suggestions can lose the question mark at a cut.
         if text.rstrip(".").endswith(("시겠어요", "실래요", "까요", "습니까")):
             text = text.rstrip(".") + "?"
-        # The converted Marian model expects an explicit end-of-source token.
+        # QuickMT uses distinct source and target vocabularies and explicit EOS.
         source = self.tokenizer.encode(text, out_type=str) + ["</s>"]
-        width = 3 if can_refine() else 1
+        width = 2 if can_refine() else 1
         result = self.translator.translate_batch(
-            [source], beam_size=width, num_hypotheses=width, max_decoding_length=64,
-            no_repeat_ngram_size=5,
+            [source], beam_size=width, num_hypotheses=width, max_decoding_length=80,
+            no_repeat_ngram_size=5, disable_unk=True,
         )[0]
-        for pieces in result.hypotheses:
-            line = "".join(pieces).replace("▁", " ").strip()
-            if line and "<unk>" not in line and not HANGUL.search(line) and re.search(r"[A-Za-z0-9]", line):
-                return line
-        return None
+        english = english_candidate(result, self.target)
+        return (english, None) if english else None
 
 
 class MandarinSpeech:
     """Keep the speaker's words for study. Only the English gloss is translated."""
 
-    def __init__(self, whisper, model, tokenizer, translator):
+    def __init__(self, whisper, model, tokenizer, translator, qingyi_tokenizer, qingyi):
         from sherpa_onnx import OnlineRecognizer
         from opencc import OpenCC
         self.recognizer = OnlineRecognizer.from_transducer(
@@ -285,6 +307,8 @@ class MandarinSpeech:
         self.tail = np.zeros(round(2.2 * RATE), dtype=np.float32)
         self.decoder = SpeechDecoder(whisper, language="zh")
         self.simplify = OpenCC("t2s")
+        self.qingyi_tokenizer = qingyi_tokenizer
+        self.qingyi = qingyi
         self.tokenizer = tokenizer
         self.translator = translator
 
@@ -314,33 +338,55 @@ class MandarinSpeech:
         english = self.gloss(chinese, previous, width)
         return (chinese, english) if english else None
 
+    def repair_chinese(self, sentences):
+        """Use the resident bilingual model in reverse, without a reload."""
+        inputs = [["<2zh>"] + self.qingyi_tokenizer.encode(s, out_type=str) for s in sentences]
+        results = self.qingyi.translate_batch(
+            inputs, beam_size=2, no_repeat_ngram_size=4, repetition_penalty=1.05, max_decoding_length=96,
+        )
+        lines = []
+        for sentence, result in zip(sentences, results, strict=True):
+            pieces = result.hypotheses[0]
+            if any(token in ("<unk>", "<2zh>", "<2en>") for token in pieces):
+                lines.append(None)
+                continue
+            text = join_tokens([self.simplify.convert(self.qingyi_tokenizer.decode(pieces))])
+            if text and text[-1] not in "。！？…」”":
+                text += {"?": "？", "!": "！"}.get(sentence[-1], "。")
+            lines.append(text)
+        return lines
+
     def gloss(self, chinese, previous, width):
         """Decode the current turns in one batch. Never wait for future audio."""
         parts = mandarin.translation_parts(chinese) if width > 1 else [chinese]
+        specialist = mandarin.prefer_qingyi(chinese)
+        tokenizer = self.qingyi_tokenizer if specialist else self.tokenizer
+        translator = self.qingyi if specialist else self.translator
         last_caption = previous
         lines, inputs, pending = [], [], []
         for part in parts:
             reply = mandarin.short_reply(part, previous)
             if not reply:
-                text = mandarin.model_input(part, previous)
+                text = mandarin.model_input(part, previous, argos=not specialist)
                 text = mandarin.clarify_titles(text, last_caption)
-                inputs.append(self.tokenizer.encode(text, out_type=str))
+                # QingYi selects the output language at token index zero.
+                # Encoding the tag as plain text would insert a leading space.
+                prefix = ["<2en>"] if specialist else []
+                inputs.append(prefix + tokenizer.encode(text, out_type=str))
                 pending.append(len(lines))
             lines.append(reply)
             previous = part
 
         if inputs:
-            results = self.translator.translate_batch(
-                inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80,
-                no_repeat_ngram_size=5,
+            if specialist:
+                width = min(width, 2)
+            options = (dict(repetition_penalty=1.05, no_repeat_ngram_size=4)
+                       if specialist else dict(no_repeat_ngram_size=5))
+            results = translator.translate_batch(
+                inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80, **options,
             )
             for index, result in zip(pending, results, strict=True):
-                for pieces in result.hypotheses:
-                    english = join_tokens(pieces)
-                    if ("<unk>" not in english and not HAN.search(english) and not HANGUL.search(english)
-                            and re.search("[A-Za-z0-9]", english)):
-                        lines[index] = english
-                        break
+                lines[index] = english_candidate(result, tokenizer if specialist else None)
         # Never silently present only the question if the answer failed.
         return " ".join(lines) if all(lines) else None
 
@@ -369,17 +415,20 @@ class Models:
         self.multilingual = speech_model("multilingual")
         self.korean = KoreanSpeech(
             self.multilingual,
-            sentencepiece.SentencePieceProcessor(model_file=str(root / "korean/source.spm")),
-            ctranslate2.Translator(str(root / "korean"), device="cpu", compute_type="int8", intra_threads=1),
+            sentencepiece.SentencePieceProcessor(model_file=str(root / "quickmt-ko-en/src.spm.model")),
+            sentencepiece.SentencePieceProcessor(model_file=str(root / "quickmt-ko-en/tgt.spm.model")),
+            ctranslate2.Translator(str(root / "quickmt-ko-en"), device="cpu", compute_type="int8", intra_threads=2),
         )
         self.mandarin = MandarinSpeech(
             self.multilingual, root / "x-asr",
             sentencepiece.SentencePieceProcessor(model_file=str(root / "mandarin/sentencepiece.model")),
             ctranslate2.Translator(str(root / "mandarin/model"), device="cpu", compute_type="int8", intra_threads=2),
+            sentencepiece.SentencePieceProcessor(model_file=str(root / "qingyi/spm.model")),
+            ctranslate2.Translator(str(root / "qingyi"), device="cpu", compute_type="int8", intra_threads=2),
         )
         self.fast_english = SpeechDecoder(self.multilingual, language="en")
         self.language = None
-        self.previous_mandarin = ""
+        self.previous_turn = ""
         translation = root / "translate"
         self.translator = ctranslate2.Translator(
             str(translation / "model"), device="cpu", compute_type="int8", intra_threads=3,
@@ -428,14 +477,16 @@ class Models:
         trace = RecognitionTrace()
         language, encoded = self.detect(audio, prior, trace=trace, can_refine=can_refine)
         recognizer = "base.multilingual"
-        prior_chinese = self.previous_mandarin if prior == language == "zh" else ""
-        self.previous_mandarin = ""
+        # Linguistic context is separate from the English recogniser prompt.
+        # Only consecutive source turns in the same language are eligible.
+        context = self.previous_turn if prior == language else ""
+        self.previous_turn = ""
         self.language = None
         # A translated line must never bias the next English transcription.
-        previous = self.speech.previous if prior == language == "en" else None
+        chinese = None
         if language == "zh":
             self.speech.previous = None
-            reading = self.mandarin.read(audio, encoded, can_refine, finishing, trace, prior_chinese)
+            reading = self.mandarin.read(audio, encoded, can_refine, finishing, trace, context)
             if not reading:
                 return None
             chinese, english = reading
@@ -443,7 +494,10 @@ class Models:
                 recognizer = "x-asr.zh-en"
         elif language == "ko":
             self.speech.previous = None
-            english = self.korean.to_english(encoded, can_refine, trace=trace)
+            reading = self.korean.read(encoded, can_refine, previous=context, trace=trace)
+            if not reading:
+                return None
+            english, chinese = reading
             # A detached Korean sentence ending can translate as "All of
             # it." Keep the previous caption for this uncertain fragment.
             if (prior == "ko" and trace.readings and trace.readings[0].text.rstrip(".") == "다"
@@ -466,16 +520,27 @@ class Models:
             return None
 
         literal = None
-        if language != "zh":
+        if chinese is None:
             chinese, literal = translate(english, self.tokenizer, self.translator,
-                                         previous.text if previous else "", refine=can_refine(),
-                                         can_retry=can_refine)
+                                         context if language == "en" else "", refine=can_refine(),
+                                         can_retry=can_refine, repair=self.mandarin.repair_chinese)
             if not chinese:
                 self.speech.previous = None
                 return None
         if language == "zh":
             last_turn = mandarin.turns(chinese)[-1]
-            self.previous_mandarin = last_turn if len(last_turn) <= 64 else ""
+        elif language == "ko":
+            best = trace.readings[0] if trace.readings else None
+            last_turn = best.text if best and KoreanSpeech.confident(best) else ""
+        else:
+            # A clear two-word question can guide interpretation even if it
+            # was too short to seed the speech recogniser's next prompt.
+            best = trace.readings[0] if trace.readings else None
+            trusted = (recognizer == "base.en" and best and best.clear_speech
+                       and best.score >= -0.35 and best.text == english)
+            last_turn = english if trusted else ""
+        limit = 64 if language == "zh" else 128
+        self.previous_turn = last_turn if len(last_turn) <= limit else ""
         self.language = language
         return dict(english=english, chinese=chinese, pinyin=to_pinyin(chinese), literal=literal,
                     sourceLanguage=language, **trace.fields(language, english, recognizer))

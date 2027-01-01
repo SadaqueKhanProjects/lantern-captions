@@ -24,13 +24,18 @@ and ../models/sherpa-licenses/ThirdPartyNotices.txt.
 
 Korean to English
 
-Lantern uses the Helsinki-NLP OPUS-MT Korean to English model in the
-CTranslate2 INT8 conversion published by manancode. Lantern redistributes
-the converted weights unchanged. See ../models/korean/README.md.
-https://huggingface.co/Helsinki-NLP/opus-mt-ko-en
-https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android
-The model and SentencePiece share the Apache License, Version 2.0.
-The full licence text for both is included in SentencePiece-LICENSE.txt.
+QuickMT Korean to English by quickmt, converted to CTranslate2 INT8
+by value-productions. Lantern distributes the conversion unchanged.
+https://huggingface.co/quickmt/quickmt-ko-en
+https://huggingface.co/value-productions/quickmt-ko-en-int8
+https://creativecommons.org/licenses/by/4.0/
+See ../models/quickmt-ko-en/README.md for conversion details.
+
+Bilingual translation for names and optional repairs
+
+QingYi-MT-140M by maximeIci. Unmodified CTranslate2 INT8 model
+and SentencePiece tokenizer. See QingYi-LICENSE.txt for the MIT licence.
+https://huggingface.co/maximeIci/QingYi-MT-140M
 
 Chinese and English translation
 
@@ -42,6 +47,8 @@ See ../models/translate/README.md and ../models/mandarin/README.md
 for attribution to Jörg Tiedemann and Santhosh Thottingal. The original
 OPUS models are licensed under Creative Commons Attribution 4.0 International.
 https://creativecommons.org/licenses/by/4.0/
+
+SentencePiece is distributed under Apache 2.0. See SentencePiece-LICENSE.txt.
 
 Simplified Chinese
 

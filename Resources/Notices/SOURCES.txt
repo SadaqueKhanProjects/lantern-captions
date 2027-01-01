@@ -51,9 +51,11 @@ Multilingual Whisper base, converted by SYSTRAN
 https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
 The OpenAI Whisper MIT licence above applies to both speech models.
 
-Helsinki-NLP OPUS-MT Korean to English, INT8 conversion by manancode
-https://huggingface.co/Helsinki-NLP/opus-mt-ko-en/tree/e42d1f41b66194e6d10512f8a27bebc1f4f5097e
-https://huggingface.co/manancode/opus-mt-ko-en-ctranslate2-android/tree/c4244f86b2e687bc6c66d55ea188e217bf304a9d
-https://www.apache.org/licenses/LICENSE-2.0.txt
-The Apache License, Version 2.0 matches SentencePiece-LICENSE.txt above.
+QuickMT Korean to English by quickmt, INT8 conversion by value-productions
+https://huggingface.co/quickmt/quickmt-ko-en/tree/5d6841fc859fb40acbf9b90837b72b9becd3b577
+https://huggingface.co/value-productions/quickmt-ko-en-int8/tree/b56ae67661cc5d662eb8ebee528adc998cd671b3
+https://creativecommons.org/licenses/by/4.0/
+
+QingYi-MT-140M by maximeIci, MIT licence for weights and tokenizer
+https://huggingface.co/maximeIci/QingYi-MT-140M/tree/771fd312d54e50d406773ac18e44c28de602ebff
 Per-file SHA-256 checksums for each model are pinned in scripts/models.py.

@@ -4,13 +4,19 @@ import re
 from pypinyin import Style, lazy_pinyin
 
 if __package__:
+    from . import mandarin
     from .conversation import interpret
 else:
+    import mandarin
     from conversation import interpret
 
 
 def to_pinyin(chinese):
     syllables = lazy_pinyin(chinese, style=Style.TONE)
+    for match in mandarin.DIRECT_TITLE.finditer(chinese):
+        index = len(lazy_pinyin(chinese[:match.end(1)])) - 1
+        if 0 <= index < len(syllables):
+            syllables[index] = mandarin.TITLE_READINGS[match[1]][1]
     # Modal 得 in "I have to go" differs from 得到 (obtain) and 说得好.
     for match in re.finditer(r"(?:我|你|您|他|她|咱)们?得(?=走|去|赶|先|等|回|跟|做|问|说|想|找|看|睡|吃)", chinese):
         index = len(lazy_pinyin(chinese[:match.end()])) - 1
@@ -101,6 +107,7 @@ def model_input(sentence):
 # The offline model occasionally gives ordinary conversation a liturgical
 # reading. Do not penalise a speaker actually discussing these subjects.
 _LITURGICAL = re.compile(r"奉请|世尊|金刚经|最上善根|亦修习|修行修习|发菩提心")
+_NEGATIVE = re.compile(r"n['’]t\b|\b(?:no|none|not|never|without|cannot)\b", re.I)
 _RELIGIOUS_CONTEXT = re.compile(
     r"\b(?:buddh\w*|religio\w*|pray\w*|monks?|temples?|sutras?|scriptures?|meditat\w*|dharma|rituals?|worship\w*)\b",
     re.I,
@@ -110,7 +117,7 @@ _RELIGIOUS_CONTEXT = re.compile(
 def _retry_candidate(sentence, text):
     # Skip retries for explicit digits and common English negatives.
     return (_LITURGICAL.search(text) and re.search(r"\w\.$", sentence)
-            and not re.search(r"\d|n['’]t\b|\b(?:no|never|not|none|without)\b", sentence, re.I))
+            and not re.search(r"\d", sentence) and not _NEGATIVE.search(sentence))
 
 
 def _translate_batch(sentences, tokenizer, translator, width):
@@ -128,7 +135,6 @@ _TIME_WORDS = (
     (re.compile(r"\btomorrow\b", re.I), re.compile("明天|明日|明[早晚]|第二天|次日")),
     (re.compile(r"\byesterday\b", re.I), re.compile("昨天|昨日|昨[早晚]|前一天")),
 )
-_NEGATIVE = re.compile(r"n['’]t\b|\b(?:no|none|not|never|without)\b", re.I)
 
 
 def _needs_repair(sentence, text):

@@ -4,10 +4,19 @@ import unittest
 from unittest.mock import Mock, call
 
 from engine.mandarin import clarify_titles, model_input, short_reply, translation_parts, turns
+from engine.rendering import to_pinyin
 from engine.worker import MandarinSpeech
 
 
 class DialogueTests(unittest.TestCase):
+    def test_title_and_pinyin_use_the_same_surname_reading(self):
+        self.assertEqual(clarify_titles("曾教授来了", "曾教授在吗"), "Professor Zeng来了")
+        self.assertEqual(clarify_titles("我曾教授英语", "曾教授在吗"), "我曾教授英语")
+        self.assertTrue(to_pinyin("曾教授来了").startswith("Zēng jiào shòu"))
+        self.assertIn("rén lǜ shī", to_pinyin("谢谢任律师"))
+        self.assertTrue(to_pinyin("我曾教授英语").startswith("Wǒ céng"))
+        self.assertTrue(to_pinyin("我的责任").endswith("zé rèn"))
+
     def test_answers_to_negative_questions_preserve_the_action(self):
         self.assertEqual(short_reply("对，我不去了。", "你今天不去吗？"), "No, I'm not going.")
         self.assertEqual(short_reply("我来", "你不来了吗"), "Yes, I am coming.")

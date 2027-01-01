@@ -114,6 +114,7 @@ class MeaningTests(unittest.TestCase):
             return output, repair.call_count
         self.assertEqual(attempt("We've got time tomorrow.", "我们有时间。", "我们明天有时间。"),
                          ("我们明天有时间。", 1))
+        self.assertEqual(attempt("I cannot go tomorrow.", "我不能去。", "我明天能去。"), ("我不能去。", 1))
         self.assertEqual(attempt("No buses tomorrow.", "没车。", "明天有车。"), ("没车。", 1))
         self.assertEqual(attempt("I'll go the day after tomorrow.", "后天去。", "明天去。"), ("后天去。", 0))
         self.assertEqual(attempt("2 meetings tomorrow.", "两次会。", "明天有3次会。"), ("两次会。", 1))

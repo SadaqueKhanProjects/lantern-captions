@@ -119,11 +119,26 @@ def prefer_qingyi(text):
     return bool(NAME.search(text) or NAMED_REFERENCE.search(text))
 
 
+# 曾 and 任 have different readings as family names. Before 教授 they
+# can also be verbs or adverbs, as in 我曾教授英语. Require an address
+# boundary for these surnames so ordinary prose keeps its usual reading.
+TITLE_READINGS = {"曾": ("Zeng", "zēng"), "任": ("Ren", "rén")}
+DIRECT_TITLE = re.compile(
+    r"(?:^|[ ，。？！,!?]|请问|谢谢|麻烦|您好|你好)([曾任])"
+    r"(?=老师|医生|律师|法官|教授|先生|女士|小姐|警官|主任|经理|总监)"
+)
+
+
 def clarify_titles(text, previous):
     def replace(match):
         if match[0] not in previous:
             return match[0]
-        surname = lazy_pinyin(match[1])[0].capitalize()
+        if match[1] in TITLE_READINGS:
+            if not any(m.start(1) == match.start() for m in DIRECT_TITLE.finditer(text)):
+                return match[0]
+            surname = TITLE_READINGS[match[1]][0]
+        else:
+            surname = lazy_pinyin(match[1])[0].capitalize()
         return f"{TITLES[match[2]]} {surname}"
 
     return NAME.sub(replace, text)

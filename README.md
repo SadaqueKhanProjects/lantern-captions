@@ -102,6 +102,8 @@ Click **Start listening** as usual. Lantern detects the language of each phrase,
 
 For spoken Mandarin, **From Mandarin** marks the English translation. The characters follow the original Mandarin wording in Simplified Chinese. Pinyin, the dictionary and the word-order note all use that same text. For example, 我想喝一杯咖啡 appears with *Wǒ xiǎng hē yī bēi kā fēi* and “I want a cup of coffee.” You can hide the translation with **Immersion**. This mode recognises spoken Mandarin. Cantonese and other Chinese languages are outside its scope.
 
+Lantern can use the last Mandarin turn to understand a short reply or finish an interrupted thought. For example, after 你会游泳吗 (“Can you swim?”), 不会 reads as “No.” A pause of three seconds or a language switch clears the link. The [dialogue evaluation](docs/mandarin-dialogue.md) covers examples and remaining errors.
+
 <img src="docs/mandarin.png" width="652" alt="Simulated Mandarin study caption with 你决定吧, tone-marked pinyin, English, a word-order note and a dictionary">
 
 For Korean dialogue, **From Korean** marks a translated English line. The dictionary and learning notes explain the Mandarin. When English is hidden, the label is hidden too. You can use **Show English** in Immersion to reveal the translation.

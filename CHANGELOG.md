@@ -2,6 +2,12 @@
 
 [Latest Mac downloads and checksums](https://github.com/SadaqueKhanProjects/lantern-captions/releases/latest) · [How to version a release](AGENTS.md#version-a-release)
 
+## 1.17.2 (build 25)
+
+- Use short pauses to start language detection sooner when the Mac is free. Reuse that work only when the confirmed audio matches exactly.
+- Keep the same offline models, phrase boundaries and correction settings. Rapid speech and overlapping voices can still lead to errors.
+- Add a video comparison tool for developers to check caption timing and text at different playback speeds.
+
 ## 1.17.1 (build 24)
 
 - Keep Korean greetings, meal expressions and replies aligned with the rest of a caption. Use the previous turn to distinguish some offers to pay.

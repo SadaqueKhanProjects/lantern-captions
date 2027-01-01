@@ -1,3 +1,24 @@
+# Translation checks for Lantern 1.17.1
+
+We compared the final assembled English and Mandarin captions with 1.17.0 on an M1 MacBook Air. We supplied written speech in place of the recogniser, with the normal offline models and full translation time available. The original source and the pinyin generated from the final Mandarin were checked on every item. These checks do not measure live video accuracy or independently verify each pronunciation.
+
+## Multiple sentences in one caption
+
+Two AI reviewers scored shuffled pairs independently, without version labels. A pass required both to accept the meaning, roles, names, timing, question or answer, negation and other key details. Korean required both English and Mandarin to pass. The reviewers allowed natural paraphrases and minor awkwardness.
+
+| Source | Development, 1.17.0 → 1.17.1 | Fresh examples, 1.17.0 → 1.17.1 |
+| --- | ---: | ---: |
+| Mandarin | 16 → 16 of 28 | 10 → 11 of 20 |
+| Korean | 11 → 13 of 28 | 2 → 3 of 20 |
+| English | 22 → 22 of 28 | 14 → 14 of 20 |
+| **Total** | **49 → 51 of 84** | **26 → 28 of 60** |
+
+Both sets used invented dialogue. The first informed development. A separate author produced the second set without seeing the code or earlier data. It emphasised multiple sentences, professional titles, brand names, Korean courtesies and meals, English negatives and time expressions. A final correction to the alternative-selection rules changed one development caption, which both reviewers rescored. All 60 fresh outputs stayed unchanged.
+
+The improvement on the fresh sample was small. Most outputs were identical, including all 20 English examples. Korean could still lose a question or misinterpret a request to pay the bill. The results do not establish a general accuracy increase. The [assembly tests](../engine/tests/test_caption_assembly.py) exercise failure cases that this sample rarely triggered.
+
+Median translation time on the 20 fresh Mandarin examples rose from 67 to 84 ms. The Korean median went from 125 to 119 ms and English stayed around 63 ms. These are single-run measurements of the translation stage with loaded models. Recognition, capture and drawing add time. Run the [packaged checks](../README.md#verification) for reproducible mixed-caption and playback tests.
+
 # Translation checks for Lantern 1.17.0
 
 The biggest gain in this test was in a legal drama with recurring names. Results for unscripted Mandarin were unchanged. Korean dialogue is still difficult, especially when recognition loses a title or two translations must preserve an implied subject.

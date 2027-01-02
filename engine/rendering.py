@@ -195,12 +195,11 @@ def _needs_repair(sentence, text):
 
 
 def _valid_repair(sentence, text):
-    if (not text or not re.search("[一-鿿]{2}", text)
-            or re.search(r"[�⁇…]|<unk>|<2(?:en|zh)>|[가-힣]", text)):
+    # _needs_repair already rejects malformed output. Replacements must also
+    # be complete and preserve explicit figures and negatives.
+    if _needs_repair(sentence, text) or not re.search("[一-鿿]{2}", text) or "…" in text:
         return False
-    if _LITURGICAL.search(text) or _needs_repair(sentence, text):
-        return False
-    if _COMPOUND_DAY.search(sentence):
+    if _LITURGICAL.search(text) or _COMPOUND_DAY.search(sentence):
         return False
     if english_negative(sentence) and not _NEGATIVE_ZH.search(text):
         return False
@@ -229,7 +228,7 @@ def _sentences(parts):
 def translate(english, tokenizer, translator, previous="", *, refine=True, can_retry=lambda: True, repair=None):
     parts = [TranslationPart(english)] if isinstance(english, str) else english
     sentences, readings, remaining = [], [], []
-    context = " ".join([previous] + [part.english for part in parts])
+    prior = previous
     for part in _sentences(parts):
         sentence = part.english
         sentences.append(sentence)
@@ -261,9 +260,11 @@ def translate(english, tokenizer, translator, previous="", *, refine=True, can_r
 
     # Reserve at most one extra batch. The worker can reuse the bilingual
     # model in reverse. Standalone callers have only the Argos tokenizer.
-    check = _needs_repair if repair else _retry_candidate
-    retry = [i for i, part in enumerate(parts) if readings[i] is None and check(sentences[i], part)]
-    if retry and refine and not _RELIGIOUS_CONTEXT.search(context) and can_retry():
+    retry = []
+    if refine:
+        check = _needs_repair if repair else _retry_candidate
+        retry = [i for i, part in enumerate(parts) if readings[i] is None and check(sentences[i], part)]
+    if retry and not _RELIGIOUS_CONTEXT.search(" ".join([prior, *sentences])) and can_retry():
         try:
             if repair:
                 alternatives = repair([model_input(sentences[i]) for i in retry])

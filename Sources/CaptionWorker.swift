@@ -75,14 +75,32 @@ final class CaptionWorker {
     private let input = Pipe()
     private let output = Pipe()
     private let writer = DispatchQueue(label: "lantern.audio.write", qos: .userInitiated)
+    private let events = DispatchQueue(label: "lantern.worker.events", qos: .userInitiated)
     private let slots = DispatchSemaphore(value: 20)
     private let event: (WorkerEvent) -> Void
-    private enum State { case open, finishing, drained, failed, stopped }
+    private enum State { case open, finishing, drained, stopped }
     private let lock = NSLock()
     private var state = State.open
 
     init(event: @escaping (WorkerEvent) -> Void) {
         self.event = event
+    }
+
+    // Writes can fail while stdout is delivering a caption or EOF. Queue the
+    // callbacks in acceptance order so a terminal event is always last.
+    private func deliver(_ next: WorkerEvent) {
+        lock.withLock {
+            guard state != .stopped else { return }
+            switch next {
+            case .error, .finished: state = .stopped
+            case .ready, .caption, .warning: break
+            }
+            events.async { [event] in event(next) }
+        }
+    }
+
+    private func engineStopped() {
+        deliver(.error("The language engine stopped. Restart listening or run setup again."))
     }
 
     func start(resources: URL) throws {
@@ -114,10 +132,10 @@ final class CaptionWorker {
                 pending.append(block)
                 while let newline = pending.firstIndex(of: 10) {
                     guard let next = try? decoder.decode(WorkerEvent.self, from: pending[..<newline]) else {
-                        event(.error("Couldn’t read a caption. Restart listening."))
+                        deliver(.error("Couldn’t read a caption. Restart listening."))
                         return
                     }
-                    event(next)
+                    deliver(next)
                     if case .error = next { return }
                     pending.removeSubrange(...newline)
                 }
@@ -128,13 +146,11 @@ final class CaptionWorker {
             if pending.isEmpty && lock.withLock({ state == .drained }) {
                 process.waitUntilExit()
                 if process.terminationReason == .exit && process.terminationStatus == 0 {
-                    if lock.withLock({ state == .drained }) { event(.finished) }
+                    deliver(.finished)
                     return
                 }
             }
-            if lock.withLock({ state != .stopped }) {
-                event(.error("The language engine stopped. Restart listening or run setup again."))
-            }
+            engineStopped()
         }
     }
 
@@ -144,13 +160,13 @@ final class CaptionWorker {
         guard state == .open else { lock.unlock(); return }
         guard slots.wait(timeout: .now()) == .success else {
             lock.unlock()
-            event(.warning("Skipped some audio to catch up with playback."))
+            deliver(.warning("Skipped some audio to catch up with playback."))
             return
         }
         writer.async { [self] in
             defer { slots.signal() }
             do { try input.fileHandleForWriting.write(contentsOf: audio) }
-            catch { lock.withLock { if state != .stopped { state = .failed } } }
+            catch { engineStopped() }
         }
         lock.unlock()
     }
@@ -161,13 +177,13 @@ final class CaptionWorker {
             guard state == .open else { return }
             state = .finishing
             writer.async { [self] in
-                lock.withLock {
-                    guard state == .finishing else { return }
-                    do {
+                do {
+                    try lock.withLock {
+                        guard state == .finishing else { return }
                         try input.fileHandleForWriting.close()
                         state = .drained
-                    } catch { state = .failed }
-                }
+                    }
+                } catch { engineStopped() }
             }
         }
     }

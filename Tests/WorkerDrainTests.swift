@@ -3,10 +3,13 @@ import Foundation
 // Run this binary as the worker too. No audio device, Python or models required.
 @main
 enum WorkerDrainTests {
-    static func fakeWorker() {
+    static func fakeWorker() throws {
         func emit(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
-        emit(#"{"type":"ready"}"#)
         let mode = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
+        if mode == "closedInput" { try FileHandle.standardInput.close() }
+        emit(#"{"type":"ready"}"#)
+        // The parent must report a broken write without waiting for stdout EOF.
+        if mode == "closedInput" { Thread.sleep(forTimeInterval: 10); return }
         if mode == "unexpected" { return }
         let audio = FileHandle.standardInput.readDataToEndOfFile()
         if mode == "failure" { exit(9) }
@@ -42,7 +45,9 @@ enum WorkerDrainTests {
         try worker.start(resources: resources)
         defer { worker.stop() }
         precondition(ready.wait(timeout: .now() + 10) == .success, "Worker failed to start")
-        if mode != "unexpected" {
+        if mode == "closedInput" {
+            worker.send(Data("first".utf8))
+        } else if mode != "unexpected" {
             worker.send(Data("first ".utf8))
             worker.send(Data("last".utf8))
             worker.finish()
@@ -55,11 +60,12 @@ enum WorkerDrainTests {
     }
 
     static func main() throws {
-        if CommandLine.arguments.dropFirst().first == "-I" { fakeWorker(); return }
+        if CommandLine.arguments.dropFirst().first == "-I" { try fakeWorker(); return }
         try check("tail", expected: ["last", "finished"])
         try check("unexpected", expected: ["error"])
         try check("failure", expected: ["error"])
         try check("partial", expected: ["error"])
+        try check("closedInput", expected: ["error"])
         print("Worker drain tests passed")
     }
 }

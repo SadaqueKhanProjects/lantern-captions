@@ -50,6 +50,14 @@ class MandarinAssemblyTests(unittest.TestCase):
         self.assertEqual(self.names.call_count, 1)
         self.assertEqual(self.names.call_args.args[0], [["<2en>", "我在机场呢。"]])
 
+    def test_empty_repair_keeps_the_original_and_the_next_turn_in_place(self):
+        self.speech.simplify = SimpleNamespace(convert=str)
+        self.names.return_value = [result(), result("我昨天买了票")]
+        self.general.return_value = [result("我们有时间。"), result("我买了票。")]
+        line, _ = translate("We've got time tomorrow. I bought tickets yesterday.",
+                            self.speech.tokenizer, self.speech.translator, repair=self.speech.repair_chinese)
+        self.assertEqual(line, "我们有时间。我昨天买了票。")
+
 
 class SelectionTests(unittest.TestCase):
     def test_nearby_english_beams_retain_questions_times_and_numbers(self):

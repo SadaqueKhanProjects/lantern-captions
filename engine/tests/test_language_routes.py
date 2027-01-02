@@ -93,6 +93,14 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.model.previous_turn, "")
         self.model.translator.translate_batch.assert_not_called()
 
+    def test_korean_pivot_requires_one_result_per_unresolved_turn(self):
+        for results in ([], [fake_result("It's snowing."), fake_result("Extra.")]):
+            with self.subTest(count=len(results)):
+                self.model.korean.translator.translate_batch.return_value = results
+                self.model.translator.translate_batch.return_value = [fake_result("下雪了。")]
+                self.assertIsNone(self.korean("안녕하세요. 눈이 옵니다."))
+                self.assertEqual(self.model.previous_turn, "")
+
     def test_short_clear_english_guides_translation_without_seeding_recognition(self):
         self.model.detect = Mock(return_value=("en", None))
         self.model.translator.translate_batch.return_value = [fake_result("你还好吗")]

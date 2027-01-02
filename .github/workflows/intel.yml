@@ -50,7 +50,9 @@ jobs:
       - name: Check speech context and streaming safeguards
         run: |
           resources=".build/Mac Download/Lantern.app/Contents/Resources"
-          PYTHONPATH="$resources/packages" "$resources/runtime/bin/python3.11" -B -S -m unittest discover -s engine/tests -v
+          export PYTHONPATH="$resources/packages"
+          "$resources/runtime/bin/python3.11" -B -S -m unittest discover -s engine/tests -v
+          "$resources/runtime/bin/python3.11" -B -S -m unittest Tests.test_speech_scoring -v
       - name: Check packaged translation models in both directions
         run: scripts/test-translation ".build/Mac Download/Lantern.app/Contents/Resources"
       - name: Check Mandarin lookups and caption history

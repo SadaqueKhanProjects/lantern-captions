@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from Tests.video.score import blocks, distance, recognized_text, tokens
+
 
 REGULAR = [
     ("Samantha", "en_US", "Did you call Maya this morning?", "No, I couldn't find her number."),
@@ -103,42 +105,24 @@ def fixtures():
                 yield text, voice, rate, data, turn == 0
 
 
-def distance(reference, heard):
-    """Count word insertions, deletions and substitutions."""
-    costs = list(range(len(heard) + 1))
-    for i, word in enumerate(reference):
-        row = [i + 1]
-        for j, actual in enumerate(heard):
-            row.append(min(costs[j + 1] + 1, row[-1] + 1, costs[j] + (actual != word)))
-        costs = row
-    return costs[-1]
-
-
 def evaluate(samples):
-    from engine.worker import BATCH, RATE, Models, phrases
+    from engine import worker
 
-    def blocks(raw):
-        for start in range(0, len(raw), 2 * BATCH):
-            end = min(start + 2 * BATCH, len(raw))
-            yield raw[start:end], end / (2 * RATE), end == len(raw)
-
-    def words(text):
-        return re.findall("[a-z0-9']+", text.lower())
-
-    models = Models(Path("models"))
+    models = worker.Models(Path("models"))
     edits = total = 0
     for reference, voice, rate, raw, first in samples:
-        lines = []
-        for phrase in phrases(blocks(raw), models.vad):
+        captions = []
+        for phrase in worker.phrases(blocks(raw, worker), models.vad):
             # No playback clock. Score the full-quality path at every turn.
             caption = models.caption(phrase.samples, continuous=not first, can_refine=lambda: True)
             if caption:
-                lines.append(caption["english"])
+                captions.append(caption)
             first = False
-        heard = " ".join(lines)
-        errors = distance(words(reference), words(heard))
+        heard = recognized_text(captions, "en")
+        words = tokens(reference, "en")
+        errors = distance(words, tokens(heard, "en"))
         edits += errors
-        total += len(words(reference))
+        total += len(words)
         print(f"{voice} {rate} wpm  {errors} edits  {reference}  →  {heard}", flush=True)
     print(f"{edits} edits across {total} reference words ({edits / total:.1%})")
 

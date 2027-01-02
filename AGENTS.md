@@ -9,6 +9,19 @@ Lantern is a macOS SwiftUI app with an offline Python speech worker. Start with 
 - Run commands from the repository root. Swift builds use [scripts/swiftc](scripts/swiftc), including the SDK selection and macOS 14 target. On Intel set `export LANTERN_ARCH=x86_64`. The default target is arm64.
 - Tests do not need a running app or recording permission. Opening a development build can migrate and delete verified legacy transcript files from the same Sessions folder as the installed app.
 
+## Code quality and anti-AI-slop
+
+Apply these rules across the repository. Write as though you will personally maintain, debug and extend this code for the next five years.
+
+1. **Understand before implementing.** Inspect the architecture, implementation and relevant tests. Trace the affected path from input to observable result, including callers, dependencies and failure paths. Verify existing behaviour wherever the code or tests can answer the question.
+2. **Reuse before creating.** Search for existing logic, utilities, components and tests. Extend the code that owns the behaviour. Keep one authoritative implementation of each rule.
+3. **Prefer simplicity over abstraction.** Apply KISS, YAGNI, DRY and SOLID pragmatically. Follow local naming, responsibilities and architectural boundaries. Introduce a helper, wrapper, interface, pattern or dependency only when you can explain the concrete problem it solves today.
+4. **Make the smallest coherent change.** Preserve behaviour, public contracts and backwards compatibility unless explicitly asked to change them. Remove superseded code only after checking for remaining uses. Report unrelated duplication, dead code, complexity or architectural drift separately. Get explicit authorisation for broader refactoring.
+5. **Fix the root cause.** Trace a defect to its cause before choosing a fix. Remove redundant checks, transformations, placeholders, unnecessary TODOs and unreachable code from your change. Use comments to explain non-obvious constraints or decisions. Never hide errors, silence warnings, skip failing tests or weaken assertions to get a passing result.
+6. **Verify observable behaviour.** Run the [relevant checks](#choose-the-smallest-useful-check) before and after the change where possible. For bug fixes, reproduce the failure in a regression test when feasible. Cover meaningful edge cases and failures. Avoid duplicate tests and mock only what the test needs to isolate.
+7. **Review the entire diff before completion.** Include staged, unstaged and newly added files. Can you justify each change? Could existing code do the job more simply? Does the result preserve expected behaviour and fit the surrounding design? Would you approve it in a colleague’s PR? Resolve issues in your change before handing it over.
+8. **Report evidence.** Separate verified facts from assumptions. Say which checks ran, which passed or failed and what remains untested. Flag unresolved issues, architectural concerns and possible regressions.
+
 ## Choose the smallest useful check
 
 | Change | First check |

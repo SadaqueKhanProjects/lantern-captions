@@ -18,7 +18,6 @@ import unicodedata
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
 
 
 def load_worker(resources):
@@ -39,6 +38,26 @@ def tokens(text, lang):
         return re.findall(r"[a-z0-9']+", text)
     # CER ignores spaces and punctuation but keeps numbers and embedded Latin text.
     return re.findall(r"[가-힣a-z0-9]" if lang == "ko" else r"[一-鿿a-z0-9]", text)
+
+
+def distance(reference, heard):
+    """Count insertions, deletions and substitutions in words or characters."""
+    costs = list(range(len(heard) + 1))
+    for i, word in enumerate(reference):
+        row = [i + 1]
+        for j, actual in enumerate(heard):
+            row.append(min(costs[j + 1] + 1, row[-1] + 1, costs[j] + (actual != word)))
+        costs = row
+    return costs[-1]
+
+
+def recognized_text(captions, lang, korean=""):
+    """Score source speech only. A translation can also match the reference."""
+    if lang == "ko":
+        return korean
+    # Mandarin uses the displayed reading after script normalisation.
+    key = "chinese" if lang == "zh" else "english"
+    return " ".join(c[key] for c in captions if c["sourceLanguage"] == lang)
 
 
 def blocks(raw, worker):
@@ -76,8 +95,6 @@ def transcribe(worker, models, raw):
 
 
 def score_clip(worker, models, path, row, ordinal, zh_distance):
-    from Tests.evaluate_speech import distance
-
     ref = row.get("korean") or row["text"]
     lang = row.get("language") or ("ko" if re.search("[가-힣]", ref) else "zh" if re.search("[一-鿿]", ref) else "en")
     if not path.is_file() or path.is_symlink() or path.suffix != ".pcm":
@@ -85,19 +102,14 @@ def score_clip(worker, models, path, row, ordinal, zh_distance):
     raw = path.read_bytes()
     if "sha256" in row and hashlib.sha256(raw).hexdigest() != row["sha256"]:
         raise ValueError(f"Fixture changed at {path}")
-    if lang not in ("en", "ko", "zh") or not tokens(ref, lang) or not raw or len(raw) % 2:
+    reference = tokens(ref, lang) if lang in ("en", "ko", "zh") else []
+    if not reference or not raw or len(raw) % 2:
         raise ValueError(f"Invalid language, reference or PCM in {path}")
     start = time.monotonic()
     captions, korean = transcribe(worker, models, raw)
     elapsed = time.monotonic() - start
     languages = [c["sourceLanguage"] for c in captions]
-    # Never grant recognition credit for a translation in the target language.
-    # Mandarin uses the displayed reading after script normalisation.
-    heard = korean
-    if lang != "ko":
-        key = "chinese" if lang == "zh" else "english"
-        heard = " ".join(c[key] for c in captions if c["sourceLanguage"] == lang)
-    reference = tokens(ref, lang)
+    heard = recognized_text(captions, lang, korean)
     chinese = "".join(c["chinese"] for c in captions)
     result = dict(
         n=ordinal, file=path.name, voice=row.get("voice"), rate=row.get("rate"),
@@ -181,4 +193,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     main()

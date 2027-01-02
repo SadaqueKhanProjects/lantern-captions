@@ -254,12 +254,15 @@ def _matches_source(source, line):
     return not digits or digits == figures(line)
 
 
+_CONTROL_TOKENS = {"<unk>", "<2zh>", "<2en>"}
+
+
 def english_candidate(result, tokenizer=None, *, source=""):
     """Keep the first usable candidate unless a close one restores a detail."""
     scores = getattr(result, "scores", None)
     first = None
     for index, pieces in enumerate(result.hypotheses):
-        if any(piece in ("<unk>", "<2zh>", "<2en>") for piece in pieces):
+        if not pieces or not _CONTROL_TOKENS.isdisjoint(pieces):
             continue
         line = tokenizer.decode(pieces).strip() if tokenizer else join_tokens(pieces)
         # QuickMT sometimes adds a decorative emoji to a spoken thanks.
@@ -310,9 +313,11 @@ class KoreanSpeech:
                 inputs, beam_size=width, num_hypotheses=width, max_decoding_length=80,
                 no_repeat_ngram_size=5, disable_unk=True, return_scores=True,
             )
+            if len(results) != len(pending):
+                return None
             decoded = [english_candidate(result, self.target, source=source)
                        for source, result in zip(pending, results)]
-            if len(decoded) != len(pending) or not all(decoded):
+            if not all(decoded):
                 return None
 
         translations = iter(decoded)
@@ -375,8 +380,9 @@ class MandarinSpeech:
         )
         lines = []
         for sentence, result in zip(sentences, results, strict=True):
-            pieces = result.hypotheses[0]
-            if any(token in ("<unk>", "<2zh>", "<2en>") for token in pieces):
+            # Keep the slot even if this turn has no usable replacement.
+            pieces = result.hypotheses[0] if result.hypotheses else None
+            if not pieces or not _CONTROL_TOKENS.isdisjoint(pieces):
                 lines.append(None)
                 continue
             text = join_tokens([self.simplify.convert(self.qingyi_tokenizer.decode(pieces))])

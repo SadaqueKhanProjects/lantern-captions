@@ -9,6 +9,10 @@ enum PanelLayout {
     static let regularHeight: CGFloat = 290
     static let stripHeight: CGFloat = 192
 
+    static func compactStrip(width: CGFloat) -> Bool {
+        width < 760
+    }
+
     static func inlineControls(_ bounds: CGSize) -> Bool {
         bounds.width >= wideWidth && bounds.height < 355
     }

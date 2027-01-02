@@ -232,12 +232,14 @@ enum SessionTests {
         session.previousCaption()
         session.nextCaption()
         precondition(session.followingLive && session.captionCount == 0 && session.captionPosition == 0)
+        precondition(!session.showsCaptionNavigation)
 
         // A word click can pause display before the next caption exists.
         // Identical phrases still represent two different choices.
         let one = line(1), repeated = line(1), three = line(3)
         engine.emit(.caption(one))
         try await wait { session.current?.id == one.id }
+        precondition(session.showsCaptionNavigation)
         session.holdCaption(repeated.id)
         precondition(session.followingLive)
         session.holdCaption(one.id)
@@ -278,6 +280,7 @@ enum SessionTests {
         try await wait { !session.active }
         precondition(session.current?.id == engine.final?.id && session.followingLive)
         precondition(!session.canGoBack && session.captionCount == 1)
+        precondition(!session.showsCaptionNavigation)
         precondition(session.reviewSnapshot()?.entries.map { $0.line.id } == [engine.final!.id])
         print("Live rewind, word hold, bounded arrivals and final-caption retention passed")
     }
@@ -309,7 +312,9 @@ enum SessionTests {
         precondition(!session.currentFlagged && session.review.entries[0].flagged)
         engine.final = line(4)
         session.stop()
+        precondition(session.showsCaptionNavigation)
         try await wait { !session.active }
+        precondition(session.showsCaptionNavigation)
         precondition(session.current?.id == second.id && session.newerCount == 2)
         session.delete(second.id)
         precondition(session.current?.id == third.id && session.captionCount == 3)

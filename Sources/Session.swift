@@ -96,6 +96,7 @@ final class Session: ObservableObject {
     var newerCount: Int { captionCount - captionPosition }
     var canGoBack: Bool { captionPosition > 1 }
     var canGoForward: Bool { newerCount > 0 }
+    var showsCaptionNavigation: Bool { line != nil && (captionCount > 1 || phase == .live) }
 
     var line: HistoryLine? {
         let index = captionPosition - 1

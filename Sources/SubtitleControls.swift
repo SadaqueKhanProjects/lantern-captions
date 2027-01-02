@@ -16,7 +16,7 @@ struct SubtitleControls<Tools: View, Action: View>: View {
     @ViewBuilder var action: () -> Action
 
     var body: some View {
-        let compact = width < 760
+        let compact = PanelLayout.compactStrip(width: width)
         let alert = warning || session.warning != nil || session.issue != nil
         HStack(spacing: compact ? 3 : 5) {
             if mode != .immersion {
@@ -48,7 +48,7 @@ struct SubtitleControls<Tools: View, Action: View>: View {
                 }.labelsHidden().frame(width: 108)
             }
             Spacer(minLength: 0)
-            if session.line != nil && (session.captionCount > 1 || session.phase == .live) {
+            if session.showsCaptionNavigation {
                 CaptionNavigationBar(session: session, compact: compact)
                     .frame(width: compact ? 184 : 298)
             } else {

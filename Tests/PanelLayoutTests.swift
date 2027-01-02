@@ -2,6 +2,8 @@ import CoreGraphics
 
 @main enum PanelLayoutTests {
     static func main() {
+        precondition(PanelLayout.compactStrip(width: 759))
+        precondition(!PanelLayout.compactStrip(width: 760))
         for sidebar in [true, false] {
             let extra = sidebar ? PanelLayout.dictionaryWidth : 0
             let threshold = extra + PanelLayout.wideWidth

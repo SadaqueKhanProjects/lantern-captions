@@ -4,6 +4,7 @@ import SwiftUI
 /// belongs to one caption ID, including when two consecutive lines sound alike.
 struct DictionaryLayout<Content: View>: View {
     let caption: Caption?
+    let lookup: Bool
     @Binding var visible: Bool
     @Binding var popup: Bool
     let fitted: Bool
@@ -26,8 +27,9 @@ struct DictionaryLayout<Content: View>: View {
     }
 
     var body: some View {
-        // A new caption can be drawn before SwiftUI cancels the previous task.
-        let current = study?.matching(caption?.id)
+        // Closing the popup can stop a lookup without clearing the held word.
+        let lookupID = lookup ? caption?.id : nil
+        let current = study?.matching(lookupID)
         HStack(spacing: 0) {
             if visible {
                 GeometryReader { bounds in
@@ -48,9 +50,9 @@ struct DictionaryLayout<Content: View>: View {
                            selected: selected, zoom: zoom, compact: false)
                 .frame(width: 280, height: 300)
         }
-        .task(id: caption?.id) {
+        .task(id: lookupID) {
             study = nil
-            guard let caption else { return }
+            guard lookup, let caption else { return }
             let result = await CaptionStudy(caption: caption)
             if !Task.isCancelled { study = result }
         }

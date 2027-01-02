@@ -40,17 +40,23 @@ struct CaptionView: View {
     private var exportable: Bool { !session.active && !session.review.entries.isEmpty }
     private var reviewing: Bool { exportable || (!session.active && session.line != nil) }
     private var standby: Bool { session.phase == .live && session.inactivity == .standby }
+    private var showsTranscriptControls: Bool {
+        !session.active || (session.review.wholeSession && session.phase == .live)
+    }
 
     var body: some View {
         let line = example ? previewLine : session.line
         let sidebar = preferencesStore.sidebar()
-        let lookup = preferencesStore.mode.needsDictionary(sidebar: sidebar.wrappedValue || dictionaryPopup, english: showEnglish)
         GeometryReader { window in
             // A temporary dictionary keeps narrow players readable without
             // overwriting the user's normal sidebar preference.
-            let floating = fitted && window.size.width < 760
+            let floating = fitted && PanelLayout.compactStrip(width: window.size.width)
+            let dictionary = floating ? $dictionaryPopup : sidebar
+            let mode = preferencesStore.mode
             VStack(spacing: 0) {
-                DictionaryLayout(caption: lookup ? line?.caption : nil, visible: floating ? .constant(false) : sidebar,
+                DictionaryLayout(caption: mode == .immersion ? nil : line?.caption,
+                                 lookup: mode.needsDictionary(sidebar: dictionary.wrappedValue, english: showEnglish),
+                                 visible: floating ? .constant(false) : sidebar,
                                  popup: $dictionaryPopup, fitted: fitted, zoom: zoom,
                                  followingLive: session.followingLive, hold: session.holdCaption) { study, selection in
                     GeometryReader { bounds in
@@ -59,7 +65,7 @@ struct CaptionView: View {
                 }
                 if fitted {
                     SubtitleControls(session: session, mode: preferencesStore.$mode, size: $size,
-                                     dictionary: floating ? $dictionaryPopup : sidebar, more: $more,
+                                     dictionary: dictionary, more: $more,
                                      width: window.size.width, title: headerTitle(strip: true),
                                      warning: dock.waiting, restore: toggleFit) {
                         stripTools
@@ -136,11 +142,11 @@ struct CaptionView: View {
                     Text(warning).font(.callout).foregroundStyle(amber).padding(.bottom, 8)
                 }
                 controls {
-                    if !example && line != nil && (session.captionCount > 1 || session.phase == .live) {
+                    if session.showsCaptionNavigation {
                         CaptionNavigationBar(session: session)
                             .frame(width: strip ? 280 : nil)
                     }
-                    if !session.active || (session.review.wholeSession && session.phase == .live) {
+                    if showsTranscriptControls {
                         TranscriptControls(session: session, inline: strip)
                             .frame(width: strip ? 216 : nil)
                     }
@@ -387,7 +393,7 @@ struct CaptionView: View {
             }
             if let issue = session.issue { problem(issue).frame(height: 175) }
             if let warning = session.warning { Text(warning).foregroundStyle(amber).padding(.horizontal) }
-            if !session.active || (session.review.wholeSession && session.phase == .live) {
+            if showsTranscriptControls {
                 TranscriptControls(session: session)
             }
             footer(compact: true, strip: false)
